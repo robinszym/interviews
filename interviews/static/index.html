@@ -25,6 +25,7 @@
 
   <main>
     <div id="offline" class="offline" hidden>Interviews est arrêté. Rouvrez l'application Interviews, puis rechargez cette page.</div>
+    <div class="main-row">
     <div id="scroll" class="scroll">
       <section id="empty" class="empty" hidden>
         <h1>Importez une interview</h1>
@@ -62,6 +63,15 @@
         <div id="fav-pop" class="assign" hidden></div>
       </section>
     </div>
+    <aside id="favorites" class="favorites" aria-label="Favoris" hidden>
+      <div class="fav-head">
+        <span>★ Favoris <span id="fav-count" class="fav-count"></span></span>
+        <button id="fav-close" type="button" aria-label="Fermer le panneau des favoris">×</button>
+      </div>
+      <p id="fav-empty" class="fav-empty">Aucun favori pour l'instant. Cliquez sur une phrase, puis sur « ☆ Favori ».</p>
+      <ul id="fav-list" class="fav-list"></ul>
+    </aside>
+    </div>
 
     <footer id="player" class="player" hidden>
       <audio id="audio" preload="metadata"></audio>
@@ -86,6 +96,7 @@
         <option value="3">3×</option>
         <option value="4">4×</option>
       </select>
+      <button id="fav-toggle" class="fav-toggle" type="button" title="Afficher les favoris" aria-label="Afficher les favoris">☆</button>
     </footer>
   </main>
 </div>

@@ -8,6 +8,8 @@ const els = {
   exportDocx: $("export-docx"), exportTxt: $("export-txt"), saveState: $("save-state"), deleteButton: $("delete-button"),
   speakers: $("speakers"), processing: $("processing"), editHint: $("edit-hint"), transcript: $("transcript"), assign: $("assign"),
   quitButton: $("quit-button"), favPop: $("fav-pop"), markers: $("markers"),
+  favPanel: $("favorites"), favList: $("fav-list"), favCount: $("fav-count"), favEmpty: $("fav-empty"),
+  favToggle: $("fav-toggle"), favClose: $("fav-close"),
   player: $("player"), audio: $("audio"), play: $("play"), back: $("back"), forward: $("forward"),
   time: $("time"), seek: $("seek"), duration: $("duration"), rate: $("rate"), drop: $("drop"),
 };
@@ -22,6 +24,7 @@ const state = {
   seeking: false,
   view: "folders",                // "folders" or "all"
   openFolders: new Set([""]),     // folders are folded by default; "Sans dossier" stays open so new imports show up
+  favPanelOpen: innerWidth >= 1100, // open by default when there is room beside the text
 };
 const DRAG_TYPE = "text/x-interview";
 const pendingSaves = new Set();
@@ -282,7 +285,37 @@ function showCurrent() {
   renderTranscript(ready);
   setupPlayer(ready);
   renderMarkers();
+  renderFavoritePanel();
 }
+
+function renderFavoritePanel() {
+  const current = state.current;
+  const ready = isReady(current);
+  const favorites = ready ? current.sentences.map((sentence, index) => [sentence, index]).filter(([sentence]) => sentence.favorite) : [];
+  els.favToggle.textContent = favorites.length ? `★ ${favorites.length}` : "☆";
+  els.favToggle.classList.toggle("on", state.favPanelOpen);
+  els.favPanel.hidden = !(ready && state.favPanelOpen);
+  els.favCount.textContent = favorites.length ? `(${favorites.length})` : "";
+  els.favEmpty.hidden = favorites.length > 0;
+  const names = new Map(ready ? current.speakers.map((speaker) => [speaker.id, speaker.name]) : []);
+  els.favList.replaceChildren(...favorites.map(([sentence, index]) => {
+    const item = el("button", "fav-item");
+    item.type = "button";
+    item.append(el("div", "fav-when", `${timecode(sentence.start)} · ${names.get(sentence.speaker) || "?"}`), el("div", "fav-text", sentence.text));
+    item.addEventListener("click", () => jumpTo(index));
+    const li = el("li");
+    li.append(item);
+    return li;
+  }));
+}
+
+function setFavoritePanel(open) {
+  state.favPanelOpen = open;
+  try { localStorage.setItem("favPanel", open ? "1" : "0"); } catch { /* storage unavailable */ }
+  renderFavoritePanel();
+}
+els.favToggle.addEventListener("click", () => setFavoritePanel(!state.favPanelOpen));
+els.favClose.addEventListener("click", () => setFavoritePanel(false));
 
 function renderMarkers() {
   els.markers.replaceChildren();
@@ -297,7 +330,7 @@ function renderMarkers() {
     marker.style.left = `${Math.min(100, (sentence.start / duration) * 100)}%`;
     marker.title = `${timecode(sentence.start)} — ${sentence.text}`;
     marker.setAttribute("aria-label", `Favori à ${timecode(sentence.start)}`);
-    marker.addEventListener("click", () => playFrom(index));
+    marker.addEventListener("click", () => jumpTo(index));
     els.markers.append(marker);
   });
 }
@@ -550,6 +583,7 @@ function toggleFavorite(index) {
   els.transcript.querySelector(`.s[data-index="${index}"]`)?.classList.toggle("favorite", favorite);
   hideFav();
   renderMarkers();
+  renderFavoritePanel();
   save({ sentences: [{ id: sentence.id, favorite }] });
 }
 
@@ -696,6 +730,13 @@ function setupPlayer(ready) {
     audio.playbackRate = audio.defaultPlaybackRate = Number(els.rate.value);
     updateClock();
   }
+}
+
+// From a star or the favorites panel the sentence may be far away: play it and bring it to the middle of the view.
+function jumpTo(index) {
+  playFrom(index);
+  state.lastManualScroll = 0;  // an explicit jump wins over a recent manual scroll
+  els.transcript.querySelector(`.s[data-index="${index}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 function playFrom(index) {
@@ -880,6 +921,8 @@ window.addEventListener("drop", (event) => {
     const rate = localStorage.getItem("rate");
     if (rate) els.rate.value = rate;
     if (localStorage.getItem("view") === "all") state.view = "all";
+    const panel = localStorage.getItem("favPanel");
+    if (panel !== null) state.favPanelOpen = panel === "1";
   } catch { /* storage unavailable */ }
   await refresh();
   const wanted = state.interviews.find((item) => item.id === location.hash.slice(1)) || state.interviews[0];

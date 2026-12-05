@@ -52,6 +52,8 @@ UTILISER
   La phrase est marquée d'une ★, et une ★ apparaît sur la barre de lecture en
   bas, à l'endroit où elle se trouve : cliquez dessus pour y revenir. Pour
   retirer un favori, recliquez sur la phrase puis « Retirer des favoris ».
+  Le bouton ★ en bas à droite, à côté de la vitesse, ouvre le panneau de tous
+  les favoris de l'interview : cliquez sur l'un d'eux pour y aller directement.
 
 • L'application reconnaît les voix et devine qui est la journaliste (la personne
   qui pose les questions). Si elle se trompe : « Corriger le texte », cliquez dans
