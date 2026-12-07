@@ -26,10 +26,11 @@ Elles sont automatiques. À chaque ouverture, l'application vérifie s'il existe
 
 Un serveur de transcription transcrit une heure d'interview en environ 3 minutes, contre une quarantaine sur un Mac M1. Le texte apparaît au fur et à mesure : vous pouvez lire et écouter le début pendant que la suite arrive. Les intervenants sont reconnus à la fin, sur le Mac.
 
-- **Régler :** bouton « Serveur de transcription » en bas à gauche, collez le code reçu (adresse et clé), puis « Enregistrer ». L'application vérifie aussitôt que le serveur répond et accepte la clé.
+- **Régler :** bouton « Serveur de transcription » en bas à gauche, collez l'adresse du serveur et la clé reçues dans leurs champs, puis « Enregistrer ». L'application vérifie aussitôt que le serveur accepte la clé ; s'il est momentanément arrêté, le réglage est gardé et le Mac transcrit en attendant.
 - **Ce qui est envoyé :** l'audio, par morceaux d'environ 30 secondes, chiffré (HTTPS). Le serveur ne conserve rien ; vos interviews et vos corrections restent sur le Mac.
 - **Interview sensible :** cochez « Transcrire sur ce Mac uniquement », sous le bouton d'import, avant de l'importer.
-- **Serveur injoignable** (pas d'internet, serveur arrêté) : le Mac transcrit lui-même, plus lentement. La ligne d'infos de chaque interview indique « Transcrite sur le serveur » ou « Transcrite sur ce Mac ».
+- **Serveur occupé** (déjà en plein travail, en redémarrage) : l'application l'attend jusqu'à 10 minutes, en l'indiquant sous l'interview, puis le Mac prend le relais.
+- **Serveur injoignable** (pas d'internet, clé refusée) : le Mac transcrit lui-même tout de suite, plus lentement. La ligne d'infos de chaque interview indique « Transcrite sur le serveur » ou « Transcrite sur ce Mac ».
 - **Retirer le serveur :** même bouton, « Retirer le serveur ».
 
 ## Utiliser

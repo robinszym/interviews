@@ -73,15 +73,13 @@ assert store.read_status(iid)["job"] == "voices" and store.read_status(iid)["spe
 assert client.post(f"/api/interviews/{iid}/speakers", json={"count": 2}).status_code == 409, "not while it is queued"
 
 # --- remote service: the code to paste, and matching its timed words to the punctuated text ---
-url, key = remote.parse_code("https://speech.example.org/v1/\n  abc-DEF_123 ")
-assert (url, key) == ("https://speech.example.org/v1", "abc-DEF_123")
-assert remote.parse_code("abc-DEF_123 https://speech.example.org/v1") == (url, key), "order does not matter"
-for bad in ("", "abc-DEF_123", "https://speech.example.org/v1"):
+assert remote.clean_url(" https://speech.example.org/v1/ ") == "https://speech.example.org/v1"
+for bad in ("", "speech.example.org/v1", "https://a b"):
     try:
-        remote.parse_code(bad)
+        remote.clean_url(bad)
         raise AssertionError(f"accepted {bad!r}")
-    except remote.RemoteError:
-        pass
+    except remote.RemoteError as error:
+        assert error.refused
 tokens = "Bonjour, merci d'avoir accepté. « Pouvez-vous » présenter ?".split()
 service = [{"word": w} for w in ["Bonjour", "merci", "d'avoir", "accepté", "Pouvez", "vous", "présenter"]]
 assert P.units_from_service(tokens, service) == [1, 1, 1, 1, 0, 2, 0, 1, 0], P.units_from_service(tokens, service)
@@ -90,10 +88,68 @@ words = P.timed_words(" ".join(tokens), P.units_from_service(tokens, service),
 assert [w.text for w in words] == ["Bonjour,", "merci", "d'avoir", "accepté.", "« Pouvez-vous »", "présenter ?"]
 assert words[4].start == 14.0 and words[4].end == 15.5, "a split word spans its two timed parts"
 
-assert client.get("/api/settings/transcription").json() == {"configured": False, "url": None}
-assert client.put("/api/settings/transcription", json={"code": "pas de clé"}).status_code == 400
-assert client.post("/api/settings/transcription/test").status_code == 409, "nothing to test yet"
+settings_url = "/api/settings/transcription"
+assert client.get(settings_url).json() == {"configured": False, "url": None}
+assert client.post(f"{settings_url}/test").status_code == 409, "nothing to test yet"
+assert client.put(settings_url, json={"url": "pas une adresse", "key": "k"}).status_code == 400
+assert client.put(settings_url, json={"url": "https://speech.example.org/v1"}).status_code == 400, "a key is needed"
+r = client.put(settings_url, json={"url": "http://127.0.0.1:9/v1", "key": "secret-key"})
+assert r.status_code == 200 and r.json()["configured"] and "ne répond pas" in r.json()["warning"], "saved even while the server is down"
+r = client.put(settings_url, json={"url": "http://127.0.0.1:9/v1/", "key": ""})
+assert r.status_code == 200 and remote.load_settings() == {"url": "http://127.0.0.1:9/v1", "key": "secret-key"}, "empty key keeps the saved one"
+assert "secret-key" not in client.get(settings_url).text, "the key never reaches the page"
+assert client.delete(settings_url).json()["configured"] is False
 local = store.create("Sensible.m4a", io.BytesIO(b"audio"), local_only=True)
 assert store.read_status(local)["local_only"] is True
+
+# --- waiting for a busy server (simulated answers, no real waiting) ---
+import httpx
+
+def answer(code, retry_after=None):
+    headers = {"Retry-After": retry_after} if retry_after else {}
+    return httpx.Response(code, headers=headers, json={}, request=httpx.Request("GET", "https://speech.example.org/v1/models"))
+
+def replay(answers):
+    def fake(*args, **kwargs):
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+    return fake
+
+real_get, real_sleep, slept = httpx.get, remote.time.sleep, []
+remote.time.sleep = slept.append
+server = {"url": "https://speech.example.org/v1", "key": "k"}
+try:
+    waits = []
+    httpx.get = replay([answer(503, "20"), answer(503), answer(200)])
+    remote.wait_until_ready(server, waits.append)
+    assert len(waits) == 2 and slept[:2] == [20.0, 30], (waits, slept)
+
+    for failure in (answer(401), httpx.ConnectError("no route")):
+        httpx.get = replay([failure])
+        try:
+            remote.wait_until_ready(server)
+            raise AssertionError("should give up at once")
+        except remote.RemoteError:
+            pass
+
+    remote.WAIT_FOR_SERVER = 0
+    httpx.get = replay([answer(503)])
+    try:
+        remote.wait_until_ready(server)
+        raise AssertionError("should give up after the deadline")
+    except remote.RemoteError as error:
+        assert "occupé" in str(error)
+    remote.WAIT_FOR_SERVER = 600
+
+    class Client:
+        def __init__(self, answers): self.post = replay(answers)
+    ok = httpx.Response(200, json={"text": "Bonjour.", "words": [{"word": "Bonjour", "start": 0, "end": 0.5}]},
+                        request=httpx.Request("POST", "https://speech.example.org/v1/audio/transcriptions"))
+    piece = remote.transcribe_chunk(Client([answer(503, "5"), ok]), server, np.zeros(16000, dtype=np.float32), 16000)
+    assert piece["text"] == "Bonjour.", "a piece refused while the GPU is busy is retried"
+finally:
+    httpx.get, remote.time.sleep = real_get, real_sleep
 
 print("tous les tests passent")

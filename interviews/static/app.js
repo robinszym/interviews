@@ -8,7 +8,7 @@ const els = {
   exportDocx: $("export-docx"), exportTxt: $("export-txt"), saveState: $("save-state"), deleteButton: $("delete-button"),
   speakers: $("speakers"), processing: $("processing"), editHint: $("edit-hint"), transcript: $("transcript"), assign: $("assign"),
   quitButton: $("quit-button"), settingsButton: $("settings-button"), settings: $("settings"),
-  settingsStatus: $("settings-status"), settingsCode: $("settings-code"), settingsMessage: $("settings-message"),
+  settingsStatus: $("settings-status"), settingsUrl: $("settings-url"), settingsKey: $("settings-key"), settingsMessage: $("settings-message"),
   settingsSave: $("settings-save"), settingsTest: $("settings-test"), settingsRemove: $("settings-remove"),
   localOnlyRow: $("local-only-row"), localOnly: $("local-only"), favPop: $("fav-pop"), markers: $("markers"),
   favPanel: $("favorites"), favList: $("fav-list"), favCount: $("fav-count"), favEmpty: $("fav-empty"),
@@ -744,7 +744,7 @@ async function settingsAction(request, success) {
   try {
     const result = await request();
     if (result && "configured" in result) showServer(result);
-    els.settingsMessage.textContent = success;
+    els.settingsMessage.textContent = result?.warning || success;
   } catch (error) {
     els.settingsMessage.textContent = error.message;
   }
@@ -752,12 +752,15 @@ async function settingsAction(request, success) {
 
 els.settingsButton.addEventListener("click", () => {
   els.settingsMessage.textContent = "";
-  els.settingsCode.value = "";
+  els.settingsUrl.value = state.server.url || "";
+  els.settingsKey.value = "";
+  els.settingsKey.placeholder = state.server.configured ? "Clé enregistrée — laissez vide pour la garder" : "Collez la clé reçue";
   els.settings.showModal();
 });
 els.settingsSave.addEventListener("click", () => settingsAction(async () => {
-  const result = await api("/api/settings/transcription", { method: "PUT", body: JSON.stringify({ code: els.settingsCode.value }) });
-  els.settingsCode.value = "";  // the key does not stay on screen
+  const body = { url: els.settingsUrl.value, key: els.settingsKey.value };
+  const result = await api("/api/settings/transcription", { method: "PUT", body: JSON.stringify(body) });
+  els.settingsKey.value = "";  // the key does not stay on screen
   return result;
 }, "Serveur enregistré : il répond et la clé est acceptée."));
 els.settingsTest.addEventListener("click", () => settingsAction(

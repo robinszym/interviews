@@ -94,7 +94,8 @@ class InterviewChange(BaseModel):
 
 
 class TranscriptionSettings(BaseModel):
-    code: str
+    url: str
+    key: Optional[str] = None  # empty: keep the key already saved
 
 
 class SpeakersRun(BaseModel):
@@ -162,13 +163,21 @@ def transcription_settings() -> dict:
 
 @app.put("/api/settings/transcription")
 def set_transcription_settings(body: TranscriptionSettings) -> dict:
+    saved = remote.load_settings()
+    key = (body.key or "").strip() or (saved["key"] if saved else "")
+    if not key:
+        raise HTTPException(400, "Indiquez la clé reçue.")
     try:
-        url, key = remote.parse_code(body.code)
+        url = remote.clean_url(body.url)
         remote.check(url, key)
+        warning = None
     except remote.RemoteError as error:
-        raise HTTPException(400, f"Le serveur n'a pas été enregistré : {error}.") from error
+        if error.refused:
+            raise HTTPException(400, f"Le serveur n'a pas été enregistré : {error}.") from error
+        # down for now (restart, maintenance…): keep the settings, the Mac transcribes meanwhile
+        warning = f"Enregistré, mais le serveur ne répond pas pour l'instant ({error}) : en attendant, ce Mac transcrit."
     remote.save_settings(url, key)
-    return transcription_settings()
+    return {**transcription_settings(), "warning": warning}
 
 
 @app.delete("/api/settings/transcription")

@@ -207,14 +207,15 @@ def units_from_service(tokens: list[str], service_words: list[dict]) -> list[int
 
 
 def transcribe_remote(audio: np.ndarray, settings: dict, progress: Progress,
-                      on_words: Callable[[list[Word]], None] = lambda words: None) -> list[Word]:
+                      on_words: Callable[[list[Word]], None] = lambda words: None,
+                      on_wait: Callable[[float], None] = lambda seconds_left: None) -> list[Word]:
     """Timed words for the whole interview from the remote service, piece by piece; `on_words` sees them grow."""
     from concurrent.futures import ThreadPoolExecutor
 
     import httpx
     from mlx_qwen3_asr.chunking import split_audio_into_chunks
 
-    remote.check(settings["url"], settings["key"])  # unreachable or key refused: fall back to the Mac at once
+    remote.wait_until_ready(settings, on_wait)  # busy: wait up to 10 min; no network or key refused: Mac at once
     chunks = split_audio_into_chunks(audio, sr=SAMPLE_RATE)
     words: list[Word] = []
     # Two pieces in flight: the next one uploads while the server transcribes this one (it handles them one at a time).
@@ -475,8 +476,12 @@ def run(folder: Path) -> None:
                 for i, s in enumerate(partial)]})
             early.add(partial[:-1])  # the last sentence may still grow with the next piece
 
+        def waiting(seconds_left: float) -> None:
+            minutes = int(seconds_left // 60) + 1
+            store.update_status(iid, stage=f"En attente du serveur, occupé pour l'instant (ce Mac prend le relais dans {minutes} min au plus)")
+
         try:
-            words = transcribe_remote(audio, settings, progress, show_so_far)
+            words = transcribe_remote(audio, settings, progress, show_so_far, waiting)
             engine = "server"
         except remote.RemoteError as error:
             note = str(error)

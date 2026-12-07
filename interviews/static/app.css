@@ -78,8 +78,8 @@ button.quiet { border-color: transparent; font-size: 13.5px; }
 .settings::backdrop { background: rgba(0, 0, 0, 0.3); }
 .settings h2 { margin: 0 0 6px; font-size: 18px; }
 .settings-status { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
-.settings label { display: block; margin-bottom: 6px; font-size: 13.5px; }
-.settings textarea { width: 100%; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 13px/1.4 var(--mono); resize: vertical; }
+.settings label { display: block; margin: 10px 0 5px; font-size: 13.5px; }
+.settings input { width: 100%; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 13px/1.4 var(--mono); }
 .settings-message { min-height: 1.2em; margin: 8px 0 12px; font-size: 13px; }
 .settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-actions .grow { flex: 1; }

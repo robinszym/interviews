@@ -108,8 +108,10 @@
   <form method="dialog">
     <h2 id="settings-title">Serveur de transcription</h2>
     <p id="settings-status" class="settings-status"></p>
-    <label for="settings-code">Collez ici le code reçu (adresse du serveur et clé)</label>
-    <textarea id="settings-code" rows="3" spellcheck="false" autocomplete="off" placeholder="https://… et la clé"></textarea>
+    <label for="settings-url">Adresse du serveur</label>
+    <input id="settings-url" type="url" spellcheck="false" autocomplete="off" placeholder="https://speech.geiger.ink/v1">
+    <label for="settings-key">Clé</label>
+    <input id="settings-key" type="password" spellcheck="false" autocomplete="off" placeholder="Collez la clé reçue">
     <p id="settings-message" class="settings-message" aria-live="polite"></p>
     <div class="settings-actions">
       <button id="settings-remove" type="button" class="danger quiet">Retirer le serveur</button>

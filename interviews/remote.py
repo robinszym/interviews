@@ -19,20 +19,24 @@ import numpy as np
 APP_HOME = Path(os.environ.get("INTERVIEWS_APP_HOME") or Path.home() / ".qwen-transcribe")
 SETTINGS = APP_HOME / "transcription-server.json"
 MODEL = "qwen3-asr"
+# A busy server (GPU full, restarting) is waited for this long before the Mac transcribes instead:
+# a minute or two of waiting beats ~40 min of local work for an hour of audio.
+WAIT_FOR_SERVER = 600
 
 
 class RemoteError(Exception):
-    """A problem with the remote service, worded for the journalist."""
+    """A problem with the remote service, worded for the journalist. `refused`: the key itself was rejected."""
+
+    def __init__(self, message: str, refused: bool = False):
+        super().__init__(message)
+        self.refused = refused
 
 
-def parse_code(code: str) -> tuple[str, str]:
-    """The code Robin sends: the service address and the key, in any order, separated by spaces or lines."""
-    parts = code.split()
-    url = next((p for p in parts if p.startswith(("https://", "http://"))), None)
-    key = next((p for p in parts if not p.startswith(("https://", "http://"))), None)
-    if not url or not key:
-        raise RemoteError("Le code doit contenir l'adresse du serveur (https://…) et la clé.")
-    return url.rstrip("/"), key
+def clean_url(url: str) -> str:
+    url = url.strip().rstrip("/")
+    if not url.startswith(("https://", "http://")) or " " in url:
+        raise RemoteError("l'adresse doit commencer par https://", refused=True)
+    return url
 
 
 def load_settings() -> Optional[dict]:
@@ -61,9 +65,44 @@ def _explain(error: Exception) -> RemoteError:
     if isinstance(error, httpx.HTTPStatusError):
         code = error.response.status_code
         if code in (401, 403):
-            return RemoteError("la clé est refusée par le serveur")
+            return RemoteError("la clé est refusée par le serveur", refused=True)
         return RemoteError(f"le serveur a répondu par une erreur ({code})")
     return RemoteError("serveur injoignable")
+
+
+def _busy(error: Exception) -> bool:
+    """The server answered but is not ready yet: worth waiting for (no network at all is not)."""
+    import httpx
+
+    return isinstance(error, httpx.HTTPStatusError) and error.response.status_code in (429, 500, 502, 503, 504)
+
+
+def _retry_after(error: Exception) -> float:
+    try:
+        seconds = float(error.response.headers.get("Retry-After", 30))
+    except (AttributeError, ValueError):
+        seconds = 30
+    return min(max(seconds, 5), 60)
+
+
+def wait_until_ready(settings: dict, on_wait=lambda seconds_left: None) -> None:
+    """Return once the service answers; wait up to WAIT_FOR_SERVER while it is busy; RemoteError otherwise."""
+    import httpx
+
+    deadline = time.monotonic() + WAIT_FOR_SERVER
+    while True:
+        try:
+            httpx.get(f"{settings['url']}/models", headers={"Authorization": f"Bearer {settings['key']}"},
+                      timeout=httpx.Timeout(15, connect=10)).raise_for_status()
+            return
+        except httpx.HTTPError as error:
+            left = deadline - time.monotonic()
+            if not _busy(error):
+                raise _explain(error) from error
+            if left <= 0:
+                raise RemoteError(f"le serveur est resté occupé {WAIT_FOR_SERVER // 60} minutes") from error
+            on_wait(left)
+            time.sleep(min(_retry_after(error), left))
 
 
 def check(url: str, key: str) -> None:
@@ -96,7 +135,9 @@ def transcribe_chunk(client, settings: dict, samples: np.ndarray, sample_rate: i
 
     data = {"model": MODEL, "response_format": "verbose_json", "timestamp_granularities[]": "word"}
     files = {"file": ("piece.m4a", _compressed(samples, sample_rate), "audio/mp4")}
-    for attempt in range(3):
+    deadline = time.monotonic() + WAIT_FOR_SERVER
+    network_failures = 0
+    while True:
         try:
             # a stuck network (hotel Wi-Fi login page…) must fail fast: 10 s to connect, 3 min for the work itself
             response = client.post(f"{settings['url']}/audio/transcriptions", data=data, files=files,
@@ -106,8 +147,11 @@ def transcribe_chunk(client, settings: dict, samples: np.ndarray, sample_rate: i
             result = response.json()
             return {"text": result.get("text") or "", "words": result.get("words") or []}
         except httpx.HTTPError as error:
-            transient = not isinstance(error, httpx.HTTPStatusError) or error.response.status_code in (429, 500, 502, 503, 504)
-            if not transient or attempt == 2:
-                raise _explain(error) from error
-            time.sleep(2 * (attempt + 1))
-    raise RemoteError("serveur injoignable")
+            if _busy(error) and time.monotonic() < deadline:
+                time.sleep(_retry_after(error))  # the GPU got busy mid-way: wait, the pieces already done are kept
+                continue
+            network_failures += not isinstance(error, httpx.HTTPStatusError)
+            if 0 < network_failures < 3 and not isinstance(error, httpx.HTTPStatusError):
+                time.sleep(2 * network_failures)
+                continue
+            raise _explain(error) from error
