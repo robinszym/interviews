@@ -16,12 +16,12 @@ from typing import Optional
 from urllib.parse import quote
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import export, store
+from . import export, remote, store
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -93,6 +93,10 @@ class InterviewChange(BaseModel):
     delete_sentences: Optional[list[int]] = None
 
 
+class TranscriptionSettings(BaseModel):
+    code: str
+
+
 class SpeakersRun(BaseModel):
     count: Optional[int] = None  # None: let the app find the number of voices
 
@@ -144,10 +148,45 @@ def list_interviews() -> list[dict]:
 
 
 @app.post("/api/interviews")
-def import_interview(file: UploadFile = File(...)) -> dict:
-    iid = store.create(file.filename or "Interview", file.file)
+def import_interview(file: UploadFile = File(...), local_only: bool = Form(False)) -> dict:
+    iid = store.create(file.filename or "Interview", file.file, local_only=local_only)
     worker.wake.set()
     return {"id": iid}
+
+
+@app.get("/api/settings/transcription")
+def transcription_settings() -> dict:
+    settings = remote.load_settings()  # the key itself never leaves the Mac's settings file
+    return {"configured": bool(settings), "url": settings["url"] if settings else None}
+
+
+@app.put("/api/settings/transcription")
+def set_transcription_settings(body: TranscriptionSettings) -> dict:
+    try:
+        url, key = remote.parse_code(body.code)
+        remote.check(url, key)
+    except remote.RemoteError as error:
+        raise HTTPException(400, f"Le serveur n'a pas été enregistré : {error}.") from error
+    remote.save_settings(url, key)
+    return transcription_settings()
+
+
+@app.delete("/api/settings/transcription")
+def clear_transcription_settings() -> dict:
+    remote.clear_settings()
+    return transcription_settings()
+
+
+@app.post("/api/settings/transcription/test")
+def test_transcription_settings() -> dict:
+    settings = remote.load_settings()
+    if not settings:
+        raise HTTPException(409, "Aucun serveur de transcription n'est réglé.")
+    try:
+        remote.check(settings["url"], settings["key"])
+    except remote.RemoteError as error:
+        raise HTTPException(502, f"Le serveur ne répond pas correctement : {error}.") from error
+    return {"ok": True}
 
 
 @app.get("/api/interviews/{iid}")

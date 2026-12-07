@@ -69,7 +69,7 @@ def source_path(iid: str) -> Optional[Path]:
     return next(folder(iid).glob("source*"), None)
 
 
-def create(filename: str, stream: BinaryIO) -> str:
+def create(filename: str, stream: BinaryIO, local_only: bool = False) -> str:
     now = datetime.now()
     iid = now.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
     target = folder(iid)
@@ -85,7 +85,7 @@ def create(filename: str, stream: BinaryIO) -> str:
         "source_name": Path(filename).name,
         "created_at": now.isoformat(timespec="seconds"),
     })
-    write_json(target / "status.json", {"status": "queued", "stage": None, "progress": 0.0, "error": None})
+    write_json(target / "status.json", {"status": "queued", "stage": None, "progress": 0.0, "error": None, "local_only": local_only})
     return iid
 
 

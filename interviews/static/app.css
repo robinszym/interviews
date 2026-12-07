@@ -73,9 +73,20 @@ button.quiet { border-color: transparent; font-size: 13.5px; }
 .folder-toggle .folder-count { font-weight: 400; letter-spacing: 0; }
 .history li[draggable="true"] { cursor: grab; }
 .pill.folder-pill { margin-right: 4px; }
+.local-only { display: flex; align-items: center; gap: 6px; margin: -6px 18px 12px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.settings { width: min(520px, calc(100vw - 40px)); padding: 22px 24px 18px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); }
+.settings::backdrop { background: rgba(0, 0, 0, 0.3); }
+.settings h2 { margin: 0 0 6px; font-size: 18px; }
+.settings-status { margin: 0 0 14px; color: var(--muted); font-size: 13.5px; }
+.settings label { display: block; margin-bottom: 6px; font-size: 13.5px; }
+.settings textarea { width: 100%; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: 13px/1.4 var(--mono); resize: vertical; }
+.settings-message { min-height: 1.2em; margin: 8px 0 12px; font-size: 13px; }
+.settings-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-actions .grow { flex: 1; }
 .sidebar-footer { padding: 12px 16px 14px; border-top: 1px solid var(--line); }
 .sidebar-hint { margin: 0 4px 10px; color: var(--muted); font-size: 12px; }
 .quit { width: 100%; color: var(--muted); font-size: 13px; }
+.quit + .quit { margin-top: 6px; }
 
 /* Main column */
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }

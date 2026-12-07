@@ -1,94 +1,63 @@
-INTERVIEWS — transcription d'interviews sur votre Mac
-=====================================================
+# Interviews
 
-Importez l'enregistrement d'une interview : l'application le transcrit, met les
-questions de la journaliste en gras et relie chaque phrase à l'audio. Un clic sur
-une phrase, et l'enregistrement repart de cet endroit.
+Transcription d'interviews sur votre Mac. Importez l'enregistrement d'une interview : l'application le transcrit, met les questions de la journaliste en gras et relie chaque phrase à l'audio. Un clic sur une phrase, et l'enregistrement repart de cet endroit.
 
-Tout se passe sur votre Mac : pas de compte, pas d'abonnement, rien n'est envoyé
-sur internet (à part le téléchargement des modèles au premier lancement).
+Vos interviews restent sur votre Mac : pas de compte, pas d'abonnement. Par défaut, tout est calculé sur le Mac et rien n'est envoyé sur internet. L'application se connecte pour télécharger ses modèles au premier lancement et pour chercher ses mises à jour, et, seulement si vous en réglez un, pour envoyer l'audio à un serveur de transcription (voir plus bas).
 
-Il faut : un Mac avec puce Apple (M1 ou plus récent), macOS 13.5 ou plus récent,
-12 Go d'espace libre, et internet pour le premier lancement.
-(Si macOS est trop ancien : Réglages Système > Général > Mise à jour de logiciels.)
+**Il faut :** un Mac avec puce Apple (M1 ou plus récent), macOS 13.5 ou plus récent, 12 Go d'espace libre, et internet pour le premier lancement. Si macOS est trop ancien : Réglages Système > Général > Mise à jour de logiciels.
 
+## Installer
 
-PREMIER LANCEMENT
------------------
-1. Placez « Interviews » où vous voulez, par exemple dans le dossier
-   Applications, et double-cliquez dessus.
+Ouvrez le Terminal (⌘ + Espace, tapez « Terminal », Entrée), collez cette ligne, puis appuyez sur Entrée :
 
-2. macOS va refuser de l'ouvrir la première fois, en disant qu'il ne peut pas
-   vérifier l'application. C'est normal : elle ne vient pas de l'App Store.
-   Ouvrez Réglages Système > Confidentialité et sécurité, descendez tout en bas
-   et cliquez sur « Ouvrir quand même » à côté d'Interviews, puis confirmez.
-   À faire une seule fois : ensuite elle s'ouvre par simple double-clic.
+```bash
+curl -fsSL -o /tmp/Interviews.app.zip https://github.com/robinszym/interviews/raw/main/updates/Interviews.app.zip && rm -rf /tmp/Interviews-install && ditto -x -k /tmp/Interviews.app.zip /tmp/Interviews-install && rm -rf /Applications/Interviews.app && mv /tmp/Interviews-install/Interviews.app /Applications/ && open /Applications/Interviews.app
+```
 
-3. Une fenêtre de progression s'affiche et installe ce qu'il faut : environ
-   7 Go, 15 à 45 minutes. Laissez-la travailler (vous pouvez utiliser le Mac
-   normalement pendant ce temps).
+L'application s'installe dans Applications et s'ouvre, sans blocage de macOS. Au premier lancement, une fenêtre de progression installe ce qu'il faut : environ 7 Go, de 15 à 45 minutes. Vous pouvez utiliser le Mac pendant ce temps. L'application s'ouvre ensuite dans votre navigateur.
 
-4. L'application s'ouvre ensuite dans votre navigateur.
+Si vous avez reçu l'application en zip (par mail, AirDrop…), macOS refusera de l'ouvrir la première fois. Ouvrez alors Réglages Système > Confidentialité et sécurité, descendez tout en bas et cliquez sur « Ouvrir quand même » à côté d'Interviews, juste après avoir essayé de l'ouvrir.
 
+## Mises à jour
 
-UTILISER
---------
-• Fermer l'onglet du navigateur ne quitte pas l'application : elle continue de
-  transcrire en arrière-plan. Pour l'arrêter vraiment, utilisez le bouton
-  « Quitter Interviews » en bas à gauche de la page.
+Elles sont automatiques. À chaque ouverture, l'application vérifie s'il existe une nouvelle version et l'installe. Chaque mise à jour est signée par l'auteur : une version qui ne porte pas sa signature est refusée. Une transcription en cours n'est jamais interrompue ; la mise à jour attend alors l'ouverture suivante.
 
-• Importer : bouton « Importer un enregistrement », ou glissez le fichier dans
-  la fenêtre. Formats : m4a (Dictaphone), mp3, wav, aiff, flac, mp4, mov.
+## Transcription rapide par un serveur (facultatif)
 
-• La transcription avance en arrière-plan. Vous pouvez en importer plusieurs :
-  elles passent l'une après l'autre. Sur un Mac M1, comptez environ 40 minutes
-  pour une heure d'enregistrement (et une trentaine de secondes de préparation
-  à chaque interview) ; c'est plus rapide sur un Mac récent.
+Un serveur de transcription transcrit une heure d'interview en environ 3 minutes, contre une quarantaine sur un Mac M1. Le texte apparaît au fur et à mesure : vous pouvez lire et écouter le début pendant que la suite arrive. Les intervenants sont reconnus à la fin, sur le Mac.
 
-• Cliquez sur une phrase ou un timecode pour écouter à partir de cet endroit.
-  Barre d'espace : lecture / pause. Flèches ← → : reculer / avancer de 5 s.
+- **Régler :** bouton « Serveur de transcription » en bas à gauche, collez le code reçu (adresse et clé), puis « Enregistrer ». L'application vérifie aussitôt que le serveur répond et accepte la clé.
+- **Ce qui est envoyé :** l'audio, par morceaux d'environ 30 secondes, chiffré (HTTPS). Le serveur ne conserve rien ; vos interviews et vos corrections restent sur le Mac.
+- **Interview sensible :** cochez « Transcrire sur ce Mac uniquement », sous le bouton d'import, avant de l'importer.
+- **Serveur injoignable** (pas d'internet, serveur arrêté) : le Mac transcrit lui-même, plus lentement. La ligne d'infos de chaque interview indique « Transcrite sur le serveur » ou « Transcrite sur ce Mac ».
+- **Retirer le serveur :** même bouton, « Retirer le serveur ».
 
-• Favoris : cliquez sur une phrase, puis sur « ☆ Favori » dans la petite bulle.
-  La phrase est marquée d'une ★, et une ★ apparaît sur la barre de lecture en
-  bas, à l'endroit où elle se trouve : cliquez dessus pour y revenir. Pour
-  retirer un favori, recliquez sur la phrase puis « Retirer des favoris ».
-  Le bouton ★ en bas à droite, à côté de la vitesse, ouvre le panneau de tous
-  les favoris de l'interview : cliquez sur l'un d'eux pour y aller directement.
+## Utiliser
 
-• L'application reconnaît les voix et devine qui est la journaliste (la personne
-  qui pose les questions). Si elle se trompe : « Corriger le texte », cliquez dans
-  la phrase, puis choisissez au-dessus qui la prononce. En haut de la page, vous
-  pouvez renommer « Invité 1 » avec le vrai nom et choisir qui est en gras.
-  Tout est enregistré automatiquement.
+- **Importer :** bouton « Importer un enregistrement », ou glissez le fichier dans la fenêtre. Formats : m4a (Dictaphone), mp3, wav, aiff, flac, mp4, mov.
+- **Transcription :** elle avance en arrière-plan, et plusieurs interviews passent l'une après l'autre. Sur un Mac M1, comptez environ 40 minutes pour une heure d'enregistrement, plus une trentaine de secondes de préparation par interview. C'est plus rapide sur un Mac récent.
+- **Écouter :** cliquez sur une phrase ou un timecode pour écouter à partir de là. Barre d'espace : lecture / pause. Flèches ← → : reculer / avancer de 5 s. Vitesse de lecture de 0,75× à 4×.
+- **Favoris :** cliquez sur une phrase, puis sur « ☆ Favori » dans la petite bulle. Elle est marquée d'une ★, et une ★ apparaît sur la barre de lecture : cliquez dessus pour y revenir. Le bouton ★ en bas à droite ouvre le panneau de tous les favoris. Pour en retirer un, recliquez sur la phrase puis « Retirer des favoris ».
+- **Voix :** l'application reconnaît les voix et devine qui est la journaliste, la personne qui pose les questions. Si elle se trompe, passez en « Corriger le texte », cliquez dans la phrase et choisissez au-dessus qui la prononce. En haut de la page, vous pouvez renommer « Invité 1 » avec le vrai nom et choisir qui est en gras.
+- **Mauvaise séparation des voix :** en « Corriger le texte », choisissez le bon nombre d'intervenants puis « Relancer la reconnaissance des voix ». Seule la séparation est refaite, en environ une minute ; vos corrections et les noms donnés sont conservés.
+- **Enlever un passage :** en « Corriger le texte », « Supprimer » sous le bloc concerné. Il disparaît de la transcription et des exports ; l'audio reste complet. ⌘Z rétablit le dernier bloc supprimé, même après avoir fermé la page.
+- **Dossiers :** tapez un nom dans le champ « Dossier » pour ranger l'interview, ou glissez-la sur un dossier dans l'historique à gauche (sur « Sans dossier » pour l'en sortir). Cliquez sur un dossier pour l'ouvrir ou le replier ; « Toutes » affiche toutes les interviews en une seule liste.
+- **Exporter :** document Word (.docx) ou texte (.txt), avec les timecodes.
+- **Corrections :** tout est enregistré automatiquement.
 
-• Corriger les voix : si deux personnes sont confondues (ou une personne coupée
-  en deux), passez en « Corriger le texte », choisissez le bon nombre
-  d'intervenants en haut, puis « Relancer la reconnaissance des voix ». Seule la
-  séparation des voix est refaite (environ une minute) : vos corrections de texte
-  et les noms que vous avez donnés sont conservés.
+Fermer l'onglet du navigateur ne quitte pas l'application : elle continue de transcrire en arrière-plan. Pour l'arrêter vraiment, utilisez « Quitter Interviews » en bas à gauche de la page. Pour la rouvrir, double-cliquez sur Interviews. Le Mac ne s'endort pas pendant une transcription.
 
-• Enlever un passage : en « Corriger le texte », « Supprimer » sous le bloc
-  concerné. Le passage disparaît de la transcription et des exports ;
-  l'enregistrement audio, lui, reste complet. Une erreur ? ⌘Z (Cmd + Z) rétablit
-  le dernier bloc supprimé, même après avoir fermé la page.
+## En cas de problème
 
-• Dossiers : tapez un nom dans « Dossier », sous le titre de l'interview, pour la
-  ranger (par exemple par sujet ou par article). Les dossiers existants sont
-  proposés au fur et à mesure ; l'historique, à gauche, est classé par dossier.
+- **L'application affiche une ancienne version** (avant la version 3, elle ne savait pas se redémarrer seule) : collez dans le Terminal
 
-• « Exporter » : document Word (.docx) ou texte (.txt), avec les timecodes.
+  ```bash
+  pkill -f interviews.server; open /Applications/Interviews.app
+  ```
 
-• Pour rouvrir l'application plus tard : double-cliquez à nouveau sur Interviews.
-  Si elle tourne déjà, cela rouvre simplement la page dans le navigateur.
+- **L'installation échoue sur « Applications »** (compte Mac non administrateur) : remplacez `/Applications` par `~/Applications` dans la ligne d'installation.
+- **Le téléchargement des 7 Go s'interrompt :** rouvrez l'application ; ce qui a déjà été téléchargé est conservé.
 
-• Le Mac ne s'endort pas pendant une transcription, et reprend sa veille normale
-  une fois terminée.
+## Désinstaller
 
-
-DÉSINSTALLER
-------------
-Mettez « Interviews » à la corbeille, puis, dans le Finder :
-Aller > Aller au dossier…, tapez  ~/.qwen-transcribe  et mettez ce dossier à la
-corbeille également (c'est là que sont les modèles, 7 Go).
-Attention : cela efface aussi l'historique des interviews. Exportez d'abord
-celles que vous voulez garder.
+Mettez « Interviews » à la corbeille. Puis, dans le Finder : Aller > Aller au dossier…, tapez `~/.qwen-transcribe` et mettez ce dossier à la corbeille également : c'est là que sont les modèles (7 Go). Attention, cela efface aussi l'historique des interviews : exportez d'abord celles que vous voulez garder.

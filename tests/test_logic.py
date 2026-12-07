@@ -7,12 +7,13 @@ import tempfile
 from pathlib import Path
 
 os.environ["INTERVIEWS_LIBRARY"] = tempfile.mkdtemp()
+os.environ["INTERVIEWS_APP_HOME"] = tempfile.mkdtemp()  # never read the real server settings
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 from fastapi.testclient import TestClient
 
-from interviews import pipeline as P, store
+from interviews import pipeline as P, remote, store
 from interviews.server import app
 
 # --- cluster_voices: three clear voices -------------------------------------
@@ -70,5 +71,29 @@ r = client.post(f"/api/interviews/{iid}/speakers", json={"count": 3})
 assert r.status_code == 200 and r.json()["status"] == "queued"
 assert store.read_status(iid)["job"] == "voices" and store.read_status(iid)["speakers_count"] == 3
 assert client.post(f"/api/interviews/{iid}/speakers", json={"count": 2}).status_code == 409, "not while it is queued"
+
+# --- remote service: the code to paste, and matching its timed words to the punctuated text ---
+url, key = remote.parse_code("https://speech.example.org/v1/\n  abc-DEF_123 ")
+assert (url, key) == ("https://speech.example.org/v1", "abc-DEF_123")
+assert remote.parse_code("abc-DEF_123 https://speech.example.org/v1") == (url, key), "order does not matter"
+for bad in ("", "abc-DEF_123", "https://speech.example.org/v1"):
+    try:
+        remote.parse_code(bad)
+        raise AssertionError(f"accepted {bad!r}")
+    except remote.RemoteError:
+        pass
+tokens = "Bonjour, merci d'avoir accepté. « Pouvez-vous » présenter ?".split()
+service = [{"word": w} for w in ["Bonjour", "merci", "d'avoir", "accepté", "Pouvez", "vous", "présenter"]]
+assert P.units_from_service(tokens, service) == [1, 1, 1, 1, 0, 2, 0, 1, 0], P.units_from_service(tokens, service)
+words = P.timed_words(" ".join(tokens), P.units_from_service(tokens, service),
+                      [P._Timed(i, i + 0.5) for i in range(len(service))], 10.0, 20.0)
+assert [w.text for w in words] == ["Bonjour,", "merci", "d'avoir", "accepté.", "« Pouvez-vous »", "présenter ?"]
+assert words[4].start == 14.0 and words[4].end == 15.5, "a split word spans its two timed parts"
+
+assert client.get("/api/settings/transcription").json() == {"configured": False, "url": None}
+assert client.put("/api/settings/transcription", json={"code": "pas de clé"}).status_code == 400
+assert client.post("/api/settings/transcription/test").status_code == 409, "nothing to test yet"
+local = store.create("Sensible.m4a", io.BytesIO(b"audio"), local_only=True)
+assert store.read_status(local)["local_only"] is True
 
 print("tous les tests passent")

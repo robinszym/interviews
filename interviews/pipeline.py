@@ -24,7 +24,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
-from . import store
+from . import remote, store
 
 SAMPLE_RATE = 16000
 ASR_MODEL = os.environ.get("INTERVIEWS_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B")
@@ -188,6 +188,56 @@ def align_words(audio: np.ndarray, chunks: list[dict], fallback_language: str, p
     return words
 
 
+def units_from_service(tokens: list[str], service_words: list[dict]) -> list[int]:
+    """How many of the service's timed words make up each token of the punctuated text.
+
+    The service strips punctuation and may split a token ("Pouvez-vous" -> "Pouvez", "vous"),
+    so tokens are matched by their letters and digits; tokens without any (« ? —) get none.
+    """
+    clean = lambda text: "".join(ch for ch in text.lower() if ch.isalnum())
+    units, j = [], 0
+    for token in tokens:
+        target, got, count = clean(token), "", 0
+        while target and j < len(service_words) and len(got) < len(target):
+            got += clean(service_words[j]["word"])
+            j += 1
+            count += 1
+        units.append(count)
+    return units
+
+
+def transcribe_remote(audio: np.ndarray, settings: dict, progress: Progress,
+                      on_words: Callable[[list[Word]], None] = lambda words: None) -> list[Word]:
+    """Timed words for the whole interview from the remote service, piece by piece; `on_words` sees them grow."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import httpx
+    from mlx_qwen3_asr.chunking import split_audio_into_chunks
+
+    remote.check(settings["url"], settings["key"])  # unreachable or key refused: fall back to the Mac at once
+    chunks = split_audio_into_chunks(audio, sr=SAMPLE_RATE)
+    words: list[Word] = []
+    # Two pieces in flight: the next one uploads while the server transcribes this one (it handles them one at a time).
+    with httpx.Client() as client, ThreadPoolExecutor(max_workers=2) as pool:
+        results = pool.map(lambda chunk: remote.transcribe_chunk(client, settings, chunk[0], SAMPLE_RATE), chunks)
+        for index, ((samples, offset), result) in enumerate(zip(chunks, results)):
+            text, service_words = result["text"].strip(), result["words"]
+            if text:
+                aligned = [_Timed(w["start"], w["end"]) for w in service_words]
+                tokens = text.split()
+                words.extend(timed_words(text, units_from_service(tokens, service_words), aligned,
+                                         float(offset), float(offset) + len(samples) / SAMPLE_RATE))
+                on_words(words)
+            progress("Transcription", (index + 1) / len(chunks))
+    return words
+
+
+@dataclass
+class _Timed:  # the shape timed_words expects from an aligner
+    start_time: float
+    end_time: float
+
+
 def split_sentences(words: list[Word]) -> list[Sentence]:
     sentences: list[Sentence] = []
     current: list[Word] = []
@@ -209,25 +259,72 @@ def split_sentences(words: list[Word]) -> list[Sentence]:
 
 # ---------- Speakers ----------
 
-def voice_embeddings(audio: np.ndarray, sentences: list[Sentence], progress: Progress) -> np.ndarray:
+def voice_extractor():
     import sherpa_onnx
 
-    config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(EMBEDDING_MODEL), num_threads=2)
-    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+    # 4 threads: measured 132 s instead of 154 s for an hour of speech on an M1; more barely helps
+    return sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(EMBEDDING_MODEL), num_threads=4))
+
+
+def voice_print(extractor, audio: np.ndarray, sentence: Sentence) -> np.ndarray:
+    samples = audio[int(max(0.0, sentence.start - 0.1) * SAMPLE_RATE):int((sentence.end + 0.1) * SAMPLE_RATE)]
     min_samples = SAMPLE_RATE // 2
+    if len(samples) < min_samples:
+        samples = np.pad(samples, (0, min_samples - len(samples)))
+    stream = extractor.create_stream()
+    stream.accept_waveform(sample_rate=SAMPLE_RATE, waveform=samples)
+    stream.input_finished()
+    vector = np.asarray(extractor.compute(stream), dtype=np.float32)
+    return vector / (np.linalg.norm(vector) + 1e-9)
+
+
+def voice_embeddings(audio: np.ndarray, sentences: list[Sentence], progress: Progress,
+                     ready: Optional[dict] = None) -> np.ndarray:
+    """One voice print per sentence; `ready` holds prints already computed, keyed by (start, end)."""
+    ready = ready or {}
+    extractor = None
     embeddings = []
     for index, sentence in enumerate(sentences):
-        samples = audio[int(max(0.0, sentence.start - 0.1) * SAMPLE_RATE):int((sentence.end + 0.1) * SAMPLE_RATE)]
-        if len(samples) < min_samples:
-            samples = np.pad(samples, (0, min_samples - len(samples)))
-        stream = extractor.create_stream()
-        stream.accept_waveform(sample_rate=SAMPLE_RATE, waveform=samples)
-        stream.input_finished()
-        vector = np.asarray(extractor.compute(stream), dtype=np.float32)
-        embeddings.append(vector / (np.linalg.norm(vector) + 1e-9))
+        vector = ready.get((sentence.start, sentence.end))
+        if vector is None:
+            extractor = extractor or voice_extractor()
+            vector = voice_print(extractor, audio, sentence)
+        embeddings.append(vector)
         if index % 20 == 0:
             progress("Reconnaissance des voix", index / len(sentences))
     return np.stack(embeddings)
+
+
+class EarlyVoicePrints:
+    """Voice prints of sentences already complete, computed while the rest is still being transcribed remotely.
+
+    The voices step is slower than the remote transcription (measured on an M1: ~2 min 10 vs ~1 min 40 per hour),
+    so running both at once instead of one after the other saves most of it.
+    """
+
+    def __init__(self, audio: np.ndarray):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.audio = audio
+        self.prints: dict = {}
+        self.queued: set = set()
+        self.extractor = None
+        self.pool = ThreadPoolExecutor(max_workers=1)  # a second worker measured no faster: the CPU is already busy
+
+    def _compute(self, sentence: Sentence) -> None:
+        self.extractor = self.extractor or voice_extractor()
+        self.prints[(sentence.start, sentence.end)] = voice_print(self.extractor, self.audio, sentence)
+
+    def add(self, sentences: list[Sentence]) -> None:
+        for sentence in sentences:
+            key = (sentence.start, sentence.end)
+            if key not in self.queued:
+                self.queued.add(key)
+                self.pool.submit(self._compute, sentence)
+
+    def finish(self) -> dict:
+        self.pool.shutdown(wait=True)
+        return self.prints
 
 
 def cluster_voices(embeddings: np.ndarray, durations: np.ndarray, threshold: float = SAME_SPEAKER_SIMILARITY,
@@ -363,16 +460,41 @@ def run(folder: Path) -> None:
     duration = len(audio) / SAMPLE_RATE
     store.update_status(iid, duration=round(duration, 2))
 
-    progress("Transcription", 0.0)
-    chunks, language = transcribe_chunks(audio, progress)
-    release_asr_model()
-    progress("Horodatage", 0.0)
-    sentences = split_sentences(align_words(audio, chunks, language, progress))
+    # The remote service first (much faster), unless this interview must stay on the Mac; the Mac as plan B.
+    settings = remote.load_settings()
+    engine, note, language, words, early = "local", None, None, None, None
+    if settings and not store.read_status(iid).get("local_only"):
+        progress("Transcription", 0.0)
+        early = EarlyVoicePrints(audio)
+
+        def show_so_far(words_so_far: list[Word]) -> None:
+            # the journalist can read and listen to the beginning while the rest arrives; voices come at the end
+            partial = split_sentences(words_so_far)
+            store.write_transcript(iid, {"speakers": [], "partial": True, "sentences": [
+                {"id": i, "start": round(s.start, 2), "end": round(s.end, 2), "text": s.text, "speaker": None}
+                for i, s in enumerate(partial)]})
+            early.add(partial[:-1])  # the last sentence may still grow with the next piece
+
+        try:
+            words = transcribe_remote(audio, settings, progress, show_so_far)
+            engine = "server"
+        except remote.RemoteError as error:
+            note = str(error)
+            early.finish()
+            early = None
+            store.write_transcript(iid, {"speakers": [], "sentences": []})  # the Mac starts over
+    if words is None:
+        progress("Transcription", 0.0)
+        chunks, language = transcribe_chunks(audio, progress)
+        release_asr_model()
+        progress("Horodatage", 0.0)
+        words = align_words(audio, chunks, language, progress)
+    sentences = split_sentences(words)
     if not sentences:
         raise UserFacingError("Aucune parole n'a été détectée dans cet enregistrement.")
 
     progress("Reconnaissance des voix", 0.0)
-    embeddings = voice_embeddings(audio, sentences, progress)
+    embeddings = voice_embeddings(audio, sentences, progress, ready=early.finish() if early else None)
     durations = np.array([s.end - s.start for s in sentences])
     count = store.read_status(iid).get("speakers_count")
     speakers, speaker_ids = name_speakers(sentences, cluster_voices(embeddings, durations, count=count).tolist(),
@@ -385,7 +507,8 @@ def run(folder: Path) -> None:
             for i, (s, speaker) in enumerate(zip(sentences, speaker_ids))
         ],
     })
-    store.update_status(iid, status="done", stage=None, progress=1.0, language=language, error=None)
+    store.update_status(iid, status="done", stage=None, progress=1.0, language=language, error=None,
+                        engine=engine, engine_note=note)
     source.unlink(missing_ok=True)
     wav.unlink(missing_ok=True)
 

@@ -7,7 +7,10 @@ const els = {
   editToggle: $("edit-toggle"), exportBox: $("export"), exportButton: $("export-button"), exportMenu: $("export-menu"),
   exportDocx: $("export-docx"), exportTxt: $("export-txt"), saveState: $("save-state"), deleteButton: $("delete-button"),
   speakers: $("speakers"), processing: $("processing"), editHint: $("edit-hint"), transcript: $("transcript"), assign: $("assign"),
-  quitButton: $("quit-button"), favPop: $("fav-pop"), markers: $("markers"),
+  quitButton: $("quit-button"), settingsButton: $("settings-button"), settings: $("settings"),
+  settingsStatus: $("settings-status"), settingsCode: $("settings-code"), settingsMessage: $("settings-message"),
+  settingsSave: $("settings-save"), settingsTest: $("settings-test"), settingsRemove: $("settings-remove"),
+  localOnlyRow: $("local-only-row"), localOnly: $("local-only"), favPop: $("fav-pop"), markers: $("markers"),
   favPanel: $("favorites"), favList: $("fav-list"), favCount: $("fav-count"), favEmpty: $("fav-empty"),
   favToggle: $("fav-toggle"), favClose: $("fav-close"),
   player: $("player"), audio: $("audio"), play: $("play"), back: $("back"), forward: $("forward"),
@@ -25,6 +28,7 @@ const state = {
   view: "folders",                // "folders" or "all"
   openFolders: new Set([""]),     // folders are folded by default; "Sans dossier" stays open so new imports show up
   favPanelOpen: innerWidth >= 1100, // open by default when there is room beside the text
+  server: { configured: false, url: null },  // remote transcription service (the key stays on the Mac)
 };
 const DRAG_TYPE = "text/x-interview";
 const pendingSaves = new Set();
@@ -80,6 +84,11 @@ function statusLabel(item) {
 
 function isReady(interview) {
   return interview?.status === "done" && Array.isArray(interview.sentences);
+}
+
+// Text already transcribed by the remote service while the rest (and the voices) is still on its way: read and listen only.
+function isPartial(interview) {
+  return Boolean(interview) && interview.status !== "done" && interview.sentences?.length > 0;
 }
 
 // ---------- Sidebar & polling ----------
@@ -220,8 +229,7 @@ async function refresh() {
       if (summary.status === "done") {
         await openInterview(current.id);
       } else if (summary.status !== current.status || summary.stage !== current.stage || summary.progress !== current.progress) {
-        Object.assign(current, summary);
-        showCurrent();
+        await openInterview(current.id);  // fetches the text transcribed so far, if any
       }
     }
   } else if (!state.interviews.length) {
@@ -270,6 +278,8 @@ function showCurrent() {
     dateLabel(current.created_at),
     durationLabel(current.duration),
     LANGUAGES[current.language] || current.language,
+    current.engine === "server" ? "Transcrite sur le serveur"
+      : current.engine === "local" ? `Transcrite sur ce Mac${current.engine_note ? ` (${current.engine_note})` : ""}` : null,
     current.source_name,
   ].filter(Boolean).join(" · ");
 
@@ -279,11 +289,12 @@ function showCurrent() {
   els.editToggle.textContent = state.editing ? "Terminer les corrections" : "Corriger le texte";
   els.doc.classList.toggle("editing", state.editing && ready);
   els.editHint.hidden = !(state.editing && ready);
+  const partial = isPartial(current);
   els.processing.hidden = ready;
-  if (!ready) renderProcessing();
+  if (!ready) renderProcessing(partial);
   renderSpeakers(ready);
-  renderTranscript(ready);
-  setupPlayer(ready);
+  renderTranscript(ready || partial, partial);
+  setupPlayer(ready || partial);
   renderMarkers();
   renderFavoritePanel();
 }
@@ -335,7 +346,7 @@ function renderMarkers() {
   });
 }
 
-function renderProcessing() {
+function renderProcessing(partial = false) {
   const current = state.current;
   els.processing.replaceChildren();
   if (current.status === "error") {
@@ -359,7 +370,9 @@ function renderProcessing() {
     bar,
     el("p", null, waiting
       ? "Elle démarrera dès que la transcription en cours sera terminée."
-      : "Vous pouvez continuer à utiliser l'application pendant ce temps. Gardez la fenêtre Terminal ouverte."),
+      : partial
+        ? "Le début est déjà là : vous pouvez le lire et l'écouter. Les intervenants seront reconnus à la fin ; corrections et favoris seront alors possibles."
+        : "Vous pouvez continuer à utiliser l'application pendant ce temps."),
   );
 }
 
@@ -453,17 +466,21 @@ async function restoreBlock() {
   els.saveState.textContent = "Bloc rétabli";
 }
 
-function renderTranscript(ready) {
+function renderTranscript(visible, partial = false) {
   hideAssign();
   hideFav();
   els.transcript.replaceChildren();
-  if (!ready) return;
+  if (!visible) return;
   const speakers = new Map(state.current.speakers.map((speaker) => [speaker.id, speaker]));
   let text = null;
   let lastSpeaker = null;
   let blockIds = [];
+  let previousEnd = 0;
   state.current.sentences.forEach((sentence, index) => {
-    if (sentence.speaker !== lastSpeaker || !text) {
+    // voices are not known yet in a partial transcript: start a new paragraph at each real pause instead
+    const pause = partial && sentence.start - previousEnd > 0.9;
+    previousEnd = sentence.end;
+    if (sentence.speaker !== lastSpeaker || !text || pause) {
       const speaker = speakers.get(sentence.speaker) || { name: "?", questions: false };
       const para = el("div", speaker.questions ? "para question" : "para");
       const stamp = el("button", "tc", timecode(sentence.start));
@@ -472,7 +489,7 @@ function renderTranscript(ready) {
       const body = el("div", "body");
       text = el("p", "text");
       body.append(text);
-      if (!speaker.questions || state.editing) body.append(el("div", "who", `— ${speaker.name}`));
+      if (!partial && (!speaker.questions || state.editing)) body.append(el("div", "who", `— ${speaker.name}`));
       if (state.editing) {
         const ids = (blockIds = []);
         const remove = el("button", "remove-block", "Supprimer");
@@ -608,7 +625,7 @@ els.transcript.addEventListener("click", (event) => {
   const span = event.target.closest(".s");
   if (span && !state.editing) {
     playFrom(Number(span.dataset.index));
-    showFav(span);
+    if (isReady(state.current)) showFav(span);  // favorites would be lost when the final transcript arrives
   }
 });
 
@@ -709,6 +726,44 @@ els.quitButton.addEventListener("click", async () => {
   els.offline.textContent = "Interviews est arrêté. Vous pouvez fermer cet onglet.";
   els.offline.hidden = false;
 });
+
+// ---------- Remote transcription settings ----------
+
+function showServer(settings) {
+  state.server = settings;
+  els.localOnlyRow.hidden = !settings.configured;
+  els.settingsStatus.textContent = settings.configured
+    ? `Actif : ${settings.url}. Les interviews y sont transcrites, sauf si « Transcrire sur ce Mac uniquement » est cochée ; s'il est injoignable, ce Mac prend le relais.`
+    : "Aucun serveur réglé : les interviews sont transcrites sur ce Mac.";
+  els.settingsRemove.hidden = !settings.configured;
+  els.settingsTest.hidden = !settings.configured;
+}
+
+async function settingsAction(request, success) {
+  els.settingsMessage.textContent = "Vérification…";
+  try {
+    const result = await request();
+    if (result && "configured" in result) showServer(result);
+    els.settingsMessage.textContent = success;
+  } catch (error) {
+    els.settingsMessage.textContent = error.message;
+  }
+}
+
+els.settingsButton.addEventListener("click", () => {
+  els.settingsMessage.textContent = "";
+  els.settingsCode.value = "";
+  els.settings.showModal();
+});
+els.settingsSave.addEventListener("click", () => settingsAction(async () => {
+  const result = await api("/api/settings/transcription", { method: "PUT", body: JSON.stringify({ code: els.settingsCode.value }) });
+  els.settingsCode.value = "";  // the key does not stay on screen
+  return result;
+}, "Serveur enregistré : il répond et la clé est acceptée."));
+els.settingsTest.addEventListener("click", () => settingsAction(
+  () => api("/api/settings/transcription/test", { method: "POST" }), "Le serveur répond et la clé est acceptée."));
+els.settingsRemove.addEventListener("click", () => settingsAction(
+  () => api("/api/settings/transcription", { method: "DELETE" }), "Serveur retiré : les interviews seront transcrites sur ce Mac."));
 
 // ---------- Player ----------
 
@@ -858,6 +913,7 @@ function uploadFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("file", file);
+    form.append("local_only", state.server.configured && els.localOnly.checked ? "true" : "false");
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/interviews");
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
@@ -924,6 +980,7 @@ window.addEventListener("drop", (event) => {
     const panel = localStorage.getItem("favPanel");
     if (panel !== null) state.favPanelOpen = panel === "1";
   } catch { /* storage unavailable */ }
+  try { showServer(await api("/api/settings/transcription")); } catch { /* the app works without it */ }
   await refresh();
   const wanted = state.interviews.find((item) => item.id === location.hash.slice(1)) || state.interviews[0];
   if (wanted) await openInterview(wanted.id);
