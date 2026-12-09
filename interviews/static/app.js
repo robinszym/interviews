@@ -6,6 +6,7 @@ const els = {
   empty: $("empty"), doc: $("doc"), title: $("title"), meta: $("meta"), folder: $("folder"), folderList: $("folder-list"),
   editToggle: $("edit-toggle"), exportBox: $("export"), exportButton: $("export-button"), exportMenu: $("export-menu"),
   exportDocx: $("export-docx"), exportTxt: $("export-txt"), saveState: $("save-state"), deleteButton: $("delete-button"),
+  toolbar: $("toolbar"), stickyTitle: $("sticky-title"),
   speakers: $("speakers"), processing: $("processing"), editHint: $("edit-hint"), transcript: $("transcript"), assign: $("assign"),
   quitButton: $("quit-button"), settingsButton: $("settings-button"), settings: $("settings"),
   settingsStatus: $("settings-status"), settingsUrl: $("settings-url"), settingsKey: $("settings-key"), settingsMessage: $("settings-message"),
@@ -286,6 +287,8 @@ function showCurrent() {
   }
   const ready = isReady(current);
   if (document.activeElement !== els.title) els.title.value = current.title;
+  els.stickyTitle.textContent = current.title;
+  updateToolbar();
   if (document.activeElement !== els.folder) els.folder.value = current.folder || "";
   els.meta.textContent = [
     dateLabel(current.created_at),
@@ -518,6 +521,9 @@ function renderSpeakers(ready) {
   els.speakers.hidden = !ready;
   if (!ready) return;
   const used = new Set(state.current.sentences.map((sentence) => sentence.speaker));
+  const heading = el("div", "speakers-head");
+  heading.append(el("span", "kicker", "Intervenants"), el("span", "speakers-hint", "cliquez sur un nom pour le changer"));
+  els.speakers.append(heading);
   for (const speaker of state.current.speakers) {
     if (!used.has(speaker.id) && !state.editing) continue;
     const chip = el("div", speaker.questions ? "speaker questions" : "speaker");
@@ -525,7 +531,9 @@ function renderSpeakers(ready) {
     name.type = "text";
     name.value = speaker.name;
     name.size = Math.max(6, speaker.name.length);
-    name.setAttribute("aria-label", "Nom de l'intervenant");
+    name.placeholder = "Nom";
+    name.dataset.speaker = speaker.id;
+    name.setAttribute("aria-label", speaker.questions ? "Nom de la personne qui pose les questions" : "Nom de la personne interviewée");
     name.addEventListener("input", () => { name.size = Math.max(6, name.value.length); });
     name.addEventListener("change", () => save({ speakers: [{ id: speaker.id, name: name.value }] }, { rerender: true }));
     name.addEventListener("keydown", (event) => { if (event.key === "Enter") name.blur(); });
@@ -535,8 +543,11 @@ function renderSpeakers(ready) {
     box.type = "checkbox";
     box.checked = speaker.questions;
     box.addEventListener("change", () => save({ speakers: [{ id: speaker.id, questions: box.checked }] }, { rerender: true }));
-    label.append(box, "Questions en gras");
-    chip.append(name, label);
+    label.append(box, "Pose les questions");
+    const pen = el("span", "pen", "✎");
+    pen.setAttribute("aria-hidden", "true");
+    pen.addEventListener("click", () => name.focus());
+    chip.append(name, pen, label);
     els.speakers.append(chip);
   }
   if (state.editing) {
@@ -634,7 +645,12 @@ function renderTranscript(visible, partial = false) {
       const body = el("div", "body");
       text = el("p", "text");
       body.append(text);
-      if (!partial && (!speaker.questions || state.editing)) body.append(el("div", "who", `— ${speaker.name}`));
+      if (!partial && (!speaker.questions || state.editing)) {
+        const who = el("button", "who", `— ${speaker.name}`);
+        who.type = "button";
+        who.dataset.speaker = sentence.speaker;
+        body.append(who);
+      }
       if (state.editing) {
         const ids = (blockIds = []);
         const remove = el("button", "remove-block", "Supprimer");
@@ -764,6 +780,12 @@ async function assignSpeaker(index, speakerId) {
 }
 
 els.transcript.addEventListener("click", (event) => {
+  const who = event.target.closest(".who");
+  if (who) {  // the name under a block leads to the field where it is changed
+    const field = els.speakers.querySelector(`input[data-speaker="${CSS.escape(who.dataset.speaker)}"]`);
+    field?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+    return field?.focus({ preventScroll: true }), field?.select();
+  }
   const stamp = event.target.closest(".tc");
   if (stamp) return playFrom(Number(stamp.dataset.index));
   if (state.editing) return;
@@ -825,11 +847,24 @@ els.transcript.addEventListener("keydown", (event) => {
 
 els.editToggle.addEventListener("click", () => {
   if (document.activeElement?.closest?.(".s")) document.activeElement.blur();
+  // correction mode adds lines under each block: keep the sentence being read at the same height on screen
+  const top = els.toolbar.getBoundingClientRect().bottom;
+  const anchor = [...els.transcript.querySelectorAll(".s")].find((span) => span.getBoundingClientRect().bottom > top);
+  const before = anchor?.getBoundingClientRect().top;
   state.editing = !state.editing;
   showCurrent();
+  const again = anchor && els.transcript.querySelector(`.s[data-index="${anchor.dataset.index}"]`);
+  if (again) els.scroll.scrollTop += again.getBoundingClientRect().top - before;
 });
 
 els.title.addEventListener("change", () => save({ title: els.title.value }));
+els.title.addEventListener("input", () => { els.stickyTitle.textContent = els.title.value; });
+
+// Compact toolbar once the title has scrolled out of view.
+function updateToolbar() {
+  els.toolbar.classList.toggle("stuck", els.title.getBoundingClientRect().bottom < els.scroll.getBoundingClientRect().top);
+}
+els.scroll.addEventListener("scroll", updateToolbar, { passive: true });
 els.folder.addEventListener("change", () => save({ folder: els.folder.value }));
 els.folder.addEventListener("keydown", (event) => { if (event.key === "Enter") els.folder.blur(); });
 els.title.addEventListener("keydown", (event) => { if (event.key === "Enter") els.title.blur(); });
@@ -937,11 +972,15 @@ function setupPlayer(ready) {
   }
 }
 
-// From a star or the favorites panel the sentence may be far away: play it and bring it to the middle of the view.
+// From a star or the favorites panel the sentence may be far away: bring it to the middle of the view.
 const scrollBehavior = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
 
+// Only moves the playhead: a paused recording stays paused, Space starts it from the favorite.
 function jumpTo(index, time) {
-  playFrom(index, time);
+  const sentence = state.current?.sentences[index];
+  if (!sentence) return;
+  els.audio.currentTime = time ?? sentence.start;
+  setCurrent(index, false);
   state.lastManualScroll = 0;  // an explicit jump wins over a recent manual scroll
   els.transcript.querySelector(`.s[data-index="${index}"]`)?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
 }

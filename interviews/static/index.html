@@ -42,9 +42,9 @@
         <input id="title" class="title" type="text" aria-label="Titre de l'interview" spellcheck="false">
         <div class="meta-row">
           <div id="meta" class="meta"></div>
-          <span id="save-state" class="save-state" aria-live="polite"></span>
         </div>
-        <div class="toolbar">
+        <div id="toolbar" class="toolbar">
+          <span id="sticky-title" class="sticky-title" aria-hidden="true"></span>
           <button id="edit-toggle" type="button">Corriger le texte</button>
           <div id="export" class="export">
             <button id="export-button" type="button" aria-haspopup="true">Exporter</button>
@@ -57,6 +57,7 @@
             <input id="folder" list="folder-list" type="text" placeholder="Aucun — tapez un nom" autocomplete="off">
           </label>
           <datalist id="folder-list"></datalist>
+          <span id="save-state" class="save-state" aria-live="polite"></span>
           <button id="delete-button" class="danger quiet" type="button">Supprimer l'interview</button>
         </div>
         <div id="speakers" class="speakers"></div>
