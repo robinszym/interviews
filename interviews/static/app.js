@@ -96,6 +96,8 @@ function isPartial(interview) {
 let dragging = false;  // the sidebar is not redrawn mid-drag, or the polling refresh would drop the dragged item
 function renderHistory() {
   if (dragging) return;
+  // the list is redrawn every few seconds during a transcription: keep keyboard focus on the same entry
+  const focused = els.history.contains(document.activeElement) ? document.activeElement.dataset.key : null;
   els.history.replaceChildren();
   for (const upload of state.uploads) {
     const li = el("li", "uploading");
@@ -124,6 +126,7 @@ function renderHistory() {
     }
   }
   els.folderList.replaceChildren(...folders.map((name) => Object.assign(el("option"), { value: name })));
+  if (focused) els.history.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus();
 }
 
 function historyItem(item, showFolder) {
@@ -145,6 +148,14 @@ function historyItem(item, showFolder) {
   const label = statusLabel(item);
   if (label) li.append(el("span", item.status === "error" ? "pill error" : "pill", label));
   li.addEventListener("click", () => openInterview(item.id));
+  li.tabIndex = 0;
+  li.dataset.key = `i:${item.id}`;
+  if (state.current?.id === item.id) li.setAttribute("aria-current", "true");
+  li.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    openInterview(item.id);
+  });
   return li;
 }
 
@@ -154,6 +165,7 @@ function folderHeader(name, count) {
   const toggle = el("button", "folder-toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", String(open));
+  toggle.dataset.key = `f:${name}`;
   toggle.append(el("span", "chevron", open ? "▾" : "▸"), el("span", "folder-name", name || "Sans dossier"), el("span", "folder-count", String(count)));
   toggle.addEventListener("click", () => {
     if (open) state.openFolders.delete(name);
@@ -254,6 +266,7 @@ async function openInterview(id) {
   if (switching) {
     state.editing = false;
     state.currentIndex = -1;
+    undoStack.length = 0;
     els.scroll.scrollTop = 0;
     state.openFolders.add(data.folder || "");
   }
@@ -302,18 +315,19 @@ function showCurrent() {
 function renderFavoritePanel() {
   const current = state.current;
   const ready = isReady(current);
-  const favorites = ready ? current.sentences.map((sentence, index) => [sentence, index]).filter(([sentence]) => sentence.favorite) : [];
+  const favorites = ready ? resolvedFavorites() : [];
   els.favToggle.textContent = favorites.length ? `★ ${favorites.length}` : "☆";
   els.favToggle.classList.toggle("on", state.favPanelOpen);
   els.favPanel.hidden = !(ready && state.favPanelOpen);
   els.favCount.textContent = favorites.length ? `(${favorites.length})` : "";
   els.favEmpty.hidden = favorites.length > 0;
   const names = new Map(ready ? current.speakers.map((speaker) => [speaker.id, speaker.name]) : []);
-  els.favList.replaceChildren(...favorites.map(([sentence, index]) => {
+  els.favList.replaceChildren(...favorites.map(({ favorite, index, time }) => {
     const item = el("button", "fav-item");
     item.type = "button";
-    item.append(el("div", "fav-when", `${timecode(sentence.start)} · ${names.get(sentence.speaker) || "?"}`), el("div", "fav-text", sentence.text));
-    item.addEventListener("click", () => jumpTo(index));
+    const who = names.get(current.sentences[index].speaker) || "?";
+    item.append(el("div", "fav-when", `${timecode(time)} · ${who}`), el("div", "fav-text", favorite.text));
+    item.addEventListener("click", () => jumpTo(index, time));
     const li = el("li");
     li.append(item);
     return li;
@@ -334,16 +348,127 @@ function renderMarkers() {
   if (!isReady(current)) return;
   const duration = Number.isFinite(els.audio.duration) && els.audio.duration > 0 ? els.audio.duration : current.duration;
   if (!duration) return;
-  current.sentences.forEach((sentence, index) => {
-    if (!sentence.favorite) return;
+  for (const { favorite, index, time } of resolvedFavorites()) {
     const marker = el("button", "marker", "★");
     marker.type = "button";
-    marker.style.left = `${Math.min(100, (sentence.start / duration) * 100)}%`;
-    marker.title = `${timecode(sentence.start)} — ${sentence.text}`;
-    marker.setAttribute("aria-label", `Favori à ${timecode(sentence.start)}`);
-    marker.addEventListener("click", () => jumpTo(index));
+    marker.style.left = `${Math.min(100, (time / duration) * 100)}%`;
+    marker.title = `${timecode(time)} — ${favorite.text}`;
+    marker.setAttribute("aria-label", `Favori à ${timecode(time)}`);
+    marker.addEventListener("click", () => jumpTo(index, time));
     els.markers.append(marker);
-  });
+  }
+}
+
+// ---------- Favorites: any excerpt, from a few words to several sentences ----------
+
+// Where each favorite sits now: its character range in every sentence it covers, and when it starts.
+// The text is looked up again each time, so a corrected sentence keeps its favorite (whole sentences if the words changed).
+function resolvedFavorites() {
+  const sentences = state.current?.sentences || [];
+  const indexById = new Map(sentences.map((sentence, index) => [sentence.id, index]));
+  const found = [];
+  for (const favorite of state.current?.favorites || []) {
+    const first = indexById.get(favorite.start);
+    if (first === undefined) continue;  // its block was deleted: it comes back with ⌘Z
+    const last = Math.max(first, indexById.get(favorite.end) ?? first);
+    const joined = sentences.slice(first, last + 1).map((sentence) => sentence.text).join(" ");
+    let from = joined.startsWith(favorite.text, favorite.offset) ? favorite.offset : joined.indexOf(favorite.text);
+    let to = from + favorite.text.length;
+    if (from < 0) [from, to] = [0, joined.length];
+    const ranges = new Map();
+    let base = 0;
+    for (let index = first; index <= last; index++) {
+      const length = sentences[index].text.length;
+      const a = Math.max(from - base, 0), b = Math.min(to - base, length);
+      if (b > a) ranges.set(index, [a, b]);
+      base += length + 1;
+    }
+    if (!ranges.size) continue;
+    const [index, [a]] = ranges.entries().next().value;
+    const sentence = sentences[index];
+    // shortcut: start time interpolated by characters within the sentence (±1 s); store word times if that is too loose
+    const time = sentence.start + (a / Math.max(sentence.text.length, 1)) * (sentence.end - sentence.start);
+    found.push({ favorite, ranges, index, time });
+  }
+  return found.sort((x, y) => x.time - y.time);
+}
+
+// What ⌘Z undoes, most recent last: a favorites change (with the list before it) or a deleted block (kept on the server).
+const undoStack = [];
+
+function saveFavorites(favorites, { undoable = true } = {}) {
+  const before = state.current.favorites || [];
+  if (undoable) undoStack.push({ favorites: before });
+  state.current.favorites = favorites;
+  hideFav();
+  window.getSelection()?.removeAllRanges();
+  renderTranscript(true);
+  renderMarkers();
+  renderFavoritePanel();
+  const request = save({ favorites });
+  if (undoable && favorites.length < before.length) request.then(() => tellUndo("Favori retiré — ⌘Z pour l'annuler"));
+  return request;
+}
+
+function tellUndo(message) {
+  els.saveState.textContent = message;
+  clearTimeout(saveStateTimer);
+  saveStateTimer = setTimeout(() => { els.saveState.textContent = ""; }, 6000);
+}
+
+function undo() {
+  const last = undoStack.pop();
+  if (!last?.favorites) return restoreBlock();  // blocks deleted before a reload are still on the server
+  saveFavorites(last.favorites, { undoable: false }).then(() => tellUndo("Favoris rétablis"));
+}
+
+// The favorites list after toggling a whole sentence: removes what touches it, or adds it whole.
+function toggledFavorites(index) {
+  const sentence = state.current.sentences[index];
+  const touching = new Set(resolvedFavorites().filter(({ ranges }) => ranges.has(index)).map(({ favorite }) => favorite));
+  return touching.size
+    ? state.current.favorites.filter((favorite) => !touching.has(favorite))
+    : [...state.current.favorites || [], { id: `f${Date.now().toString(36)}`, start: sentence.id, end: sentence.id, offset: 0, text: sentence.text }];
+}
+
+// The selected words, widened to whole words, as a favorite; null if nothing in the transcript is selected.
+function selectedExcerpt() {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const range = selection.getRangeAt(0);
+  if (!els.transcript.contains(range.commonAncestorContainer)) return null;
+  let spans = [...els.transcript.querySelectorAll(".s")].filter((span) => range.intersectsNode(span));
+  const offsetIn = (span, node, offset) => {
+    const before = document.createRange();
+    before.selectNodeContents(span);
+    before.setEnd(node, offset);
+    return before.toString().length;
+  };
+  if (spans.length > 1 && spans.at(-1).contains(range.endContainer) && offsetIn(spans.at(-1), range.endContainer, range.endOffset) === 0) spans = spans.slice(0, -1);
+  if (!spans.length) return null;
+  const sentences = spans.map((span) => state.current.sentences[Number(span.dataset.index)]);
+  const firstText = sentences[0].text, lastText = sentences.at(-1).text;
+  let from = spans[0].contains(range.startContainer) ? offsetIn(spans[0], range.startContainer, range.startOffset) : 0;
+  let to = spans.at(-1).contains(range.endContainer) ? offsetIn(spans.at(-1), range.endContainer, range.endOffset) : lastText.length;
+  // widen only a cut word: a selection ending just before a word must not swallow it
+  while (from > 0 && /\S/.test(firstText[from - 1]) && /\S/.test(firstText[from] || "")) from--;
+  while (to > 0 && to < lastText.length && /\S/.test(lastText[to - 1]) && /\S/.test(lastText[to])) to++;
+  while (/\s/.test(firstText[from] || "")) from++;
+  const text = sentences.length === 1
+    ? firstText.slice(from, to)
+    : [firstText.slice(from), ...sentences.slice(1, -1).map((sentence) => sentence.text), lastText.slice(0, to)].join(" ");
+  if (!text.trim()) return null;
+  return { id: `f${Date.now().toString(36)}`, start: sentences[0].id, end: sentences.at(-1).id, offset: from, text: text.trimEnd() };
+}
+
+function showExcerptFav(excerpt, range) {
+  const button = el("button", "", "☆ Mettre le passage en favori");
+  button.type = "button";
+  button.title = "Touche Entrée";
+  button.addEventListener("mousedown", (event) => event.preventDefault());  // keep the selection visible
+  button.addEventListener("click", () => saveFavorites([...state.current.favorites || [], excerpt]));
+  els.favPop.replaceChildren(button);
+  placePopover(els.favPop, range);
 }
 
 function renderProcessing(partial = false) {
@@ -357,17 +482,29 @@ function renderProcessing(partial = false) {
       await openInterview(current.id);
       refresh();
     });
-    els.processing.append(el("h2", null, "La transcription a échoué"), el("pre", null, current.error || "Erreur inconnue"), retry);
+    els.processing.append(el("h2", null, "La transcription a échoué"), el("p", "error-text", current.error || "Erreur inconnue."), retry,
+      el("p", null, "Réessayez. Si l'erreur revient, transmettez les détails techniques à la personne qui vous a installé l'application."));
+    if (current.details) {
+      const details = el("details");
+      details.append(el("summary", null, "Détails techniques"), el("pre", null, current.details));
+      els.processing.append(details);
+    }
     return;
   }
   const waiting = current.status === "queued";
   const bar = el("div", "bar");
   const fill = el("div");
-  fill.style.width = `${Math.round((current.progress || 0) * 100)}%`;
+  const percent = Math.round((current.progress || 0) * 100);
+  fill.style.width = `${percent}%`;
   bar.append(fill);
+  Object.entries({ role: "progressbar", "aria-label": "Progression", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": percent })
+    .forEach(([name, value]) => bar.setAttribute(name, value));
+  const left = current.stage_left;
+  const when = left == null ? "" : left < 60 ? " · moins d'une minute pour cette étape" : ` · environ ${Math.round(left / 60)} min pour cette étape`;
   els.processing.append(
     el("h2", null, waiting ? "En attente de transcription" : `${current.stage || "Traitement"}…`),
     bar,
+    ...(waiting ? [] : [el("p", "progress-text", `${percent} %${when}`)]),
     el("p", null, waiting
       ? "Elle démarrera dès que la transcription en cours sera terminée."
       : partial
@@ -446,10 +583,9 @@ async function rerunVoices(count) {
 }
 
 async function removeBlock(ids) {
+  undoStack.push({ block: true });
   await save({ delete_sentences: ids }, { rerender: true });
-  els.saveState.textContent = "Bloc supprimé — ⌘Z pour le rétablir";
-  clearTimeout(saveStateTimer);
-  saveStateTimer = setTimeout(() => { els.saveState.textContent = ""; }, 6000);
+  tellUndo("Bloc supprimé — ⌘Z pour le rétablir");
 }
 
 async function restoreBlock() {
@@ -476,6 +612,15 @@ function renderTranscript(visible, partial = false) {
   let lastSpeaker = null;
   let blockIds = [];
   let previousEnd = 0;
+  const favoriteRanges = new Map();
+  if (visible && isReady(state.current)) {
+    for (const { ranges, index: first } of resolvedFavorites()) {
+      for (const [index, [a, b]] of ranges) {
+        if (!favoriteRanges.has(index)) favoriteRanges.set(index, []);
+        favoriteRanges.get(index).push([a, b, index === first]);
+      }
+    }
+  }
   state.current.sentences.forEach((sentence, index) => {
     // voices are not known yet in a partial transcript: start a new paragraph at each real pause instead
     const pause = partial && sentence.start - previousEnd > 0.9;
@@ -502,14 +647,22 @@ function renderTranscript(visible, partial = false) {
       lastSpeaker = sentence.speaker;
     }
     if (text.childNodes.length) text.append(" ");
-    const span = el("span", "s", sentence.text);
+    const span = el("span", "s");
+    const marks = state.editing ? [] : favoriteRanges.get(index) || [];
+    let position = 0;
+    for (const [a, b, starts] of marks.sort((x, y) => x[0] - y[0])) {
+      const from = Math.max(a, position);
+      if (b <= from) continue;
+      span.append(sentence.text.slice(position, from), el("mark", starts && from === a ? "fav fav-start" : "fav", sentence.text.slice(from, b)));
+      position = b;
+    }
+    span.append(sentence.text.slice(position));
     span.dataset.index = index;
     if (state.editing) {
       try { span.contentEditable = "plaintext-only"; } catch { span.contentEditable = "true"; }
       span.spellcheck = true;
     }
     if (index === state.currentIndex) span.classList.add("current");
-    if (sentence.favorite) span.classList.add("favorite");
     text.append(span);
     blockIds.push(sentence.id);
   });
@@ -580,10 +733,12 @@ function placePopover(pop, span) {
 let favIndex = -1;
 function showFav(span) {
   favIndex = Number(span.dataset.index);
-  const favorite = Boolean(state.current.sentences[favIndex].favorite);
-  const button = el("button", favorite ? "on" : "", favorite ? "★ Retirer des favoris" : "☆ Favori");
+  const on = resolvedFavorites().some(({ ranges }) => ranges.has(favIndex));
+  const button = el("button", on ? "on" : "", on ? "★ Retirer des favoris" : "☆ Favori");
   button.type = "button";
-  button.addEventListener("click", () => toggleFavorite(favIndex));
+  button.title = "Touche F pour la phrase en cours de lecture";
+  const index = favIndex;
+  button.addEventListener("click", () => saveFavorites(toggledFavorites(index)));
   els.favPop.replaceChildren(button);
   placePopover(els.favPop, span);
 }
@@ -591,17 +746,6 @@ function showFav(span) {
 function hideFav() {
   els.favPop.hidden = true;
   favIndex = -1;
-}
-
-function toggleFavorite(index) {
-  const sentence = state.current.sentences[index];
-  const favorite = !sentence.favorite;
-  sentence.favorite = favorite;
-  els.transcript.querySelector(`.s[data-index="${index}"]`)?.classList.toggle("favorite", favorite);
-  hideFav();
-  renderMarkers();
-  renderFavoritePanel();
-  save({ sentences: [{ id: sentence.id, favorite }] });
 }
 
 function hideAssign() {
@@ -622,11 +766,14 @@ async function assignSpeaker(index, speakerId) {
 els.transcript.addEventListener("click", (event) => {
   const stamp = event.target.closest(".tc");
   if (stamp) return playFrom(Number(stamp.dataset.index));
+  if (state.editing) return;
+  const ready = isReady(state.current);  // favorites would be lost when the final transcript arrives
+  const excerpt = ready && selectedExcerpt();
+  if (excerpt) return showExcerptFav(excerpt, window.getSelection().getRangeAt(0));
   const span = event.target.closest(".s");
-  if (span && !state.editing) {
-    playFrom(Number(span.dataset.index));
-    if (isReady(state.current)) showFav(span);  // favorites would be lost when the final transcript arrives
-  }
+  if (!span) return hideFav();
+  playFrom(Number(span.dataset.index));
+  if (ready) showFav(span);
 });
 
 els.transcript.addEventListener("focusin", (event) => {
@@ -701,7 +848,7 @@ for (const [link, format] of [[els.exportDocx, "docx"], [els.exportTxt, "txt"]])
 }
 document.addEventListener("click", (event) => {
   els.exportMenu.hidden = true;
-  if (!event.target.closest?.(".s, #fav-pop")) hideFav();
+  if (!event.target.closest?.("#transcript, #fav-pop")) hideFav();  // the transcript handles its own clicks
 });
 
 els.deleteButton.addEventListener("click", async () => {
@@ -791,16 +938,18 @@ function setupPlayer(ready) {
 }
 
 // From a star or the favorites panel the sentence may be far away: play it and bring it to the middle of the view.
-function jumpTo(index) {
-  playFrom(index);
+const scrollBehavior = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
+function jumpTo(index, time) {
+  playFrom(index, time);
   state.lastManualScroll = 0;  // an explicit jump wins over a recent manual scroll
-  els.transcript.querySelector(`.s[data-index="${index}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+  els.transcript.querySelector(`.s[data-index="${index}"]`)?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
 }
 
-function playFrom(index) {
+function playFrom(index, time) {
   const sentence = state.current?.sentences[index];
   if (!sentence) return;
-  els.audio.currentTime = sentence.start;
+  els.audio.currentTime = time ?? sentence.start;
   setCurrent(index, false);
   els.audio.play().catch(() => {});
 }
@@ -845,7 +994,7 @@ function setCurrent(index, scroll) {
     const box = els.scroll.getBoundingClientRect();
     const rect = span.getBoundingClientRect();
     if (rect.top < box.top + box.height * 0.2 || rect.bottom > box.top + box.height * 0.7) {
-      span.scrollIntoView({ block: "center", behavior: "smooth" });
+      span.scrollIntoView({ block: "center", behavior: scrollBehavior() });
     }
   }
 }
@@ -892,14 +1041,16 @@ for (const type of ["wheel", "touchmove"]) {
 
 document.addEventListener("keydown", (event) => {
   const target = event.target;
+  if (event.defaultPrevented) return;
   if (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
-  // ⌘Z outside a text field brings back the last deleted block (inside one, it undoes typing as usual)
+  // ⌘Z outside a text field undoes the last deleted block or favorites change (inside one, it undoes typing as usual)
   if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
     event.preventDefault();
-    restoreBlock();
+    undo();
     return;
   }
   if (!state.current || els.player.hidden) return;
+  if (favoriteKey(event)) return;
   if (event.key === " " && !(target instanceof HTMLButtonElement)) {
     event.preventDefault();
     togglePlay();
@@ -909,6 +1060,40 @@ document.addEventListener("keydown", (event) => {
     nudge(5);
   }
 });
+
+// Favorites without the mouse: F for the sentence being played, ⇧← ⇧→ to select a passage word by word, Entrée to keep it.
+function favoriteKey(event) {
+  if (event.metaKey || event.ctrlKey || event.altKey || state.editing || !isReady(state.current)) return false;
+  const selection = window.getSelection();
+  const selecting = selection.rangeCount && !selection.isCollapsed && els.transcript.contains(selection.anchorNode);
+  if (event.key.toLowerCase() === "f" && !event.shiftKey) {
+    if (state.currentIndex < 0) return false;
+    saveFavorites(toggledFavorites(state.currentIndex));
+  } else if (event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    if (!selecting) {
+      const span = els.transcript.querySelector(`.s[data-index="${Math.max(state.currentIndex, 0)}"]`);
+      if (!span) return false;
+      const start = document.createRange();
+      start.setStart(span, 0);
+      selection.removeAllRanges();
+      selection.addRange(start);
+    }
+    selection.modify("extend", event.key === "ArrowRight" ? "forward" : "backward", "word");
+    const excerpt = selectedExcerpt();
+    if (excerpt) showExcerptFav(excerpt, selection.getRangeAt(0));
+  } else if (event.key === "Enter" && selecting) {
+    const excerpt = selectedExcerpt();
+    if (!excerpt) return false;
+    saveFavorites([...state.current.favorites || [], excerpt]);
+  } else if (event.key === "Escape" && (selecting || !els.favPop.hidden)) {
+    selection.removeAllRanges();
+    hideFav();
+  } else {
+    return false;
+  }
+  event.preventDefault();
+  return true;
+}
 
 // ---------- Import ----------
 

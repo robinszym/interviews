@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 import traceback
 import wave
 from collections import Counter
@@ -445,9 +446,15 @@ def run(folder: Path) -> None:
     iid = folder.name
     weights = {"Conversion": (0.0, 0.03), "Transcription": (0.03, 0.72), "Horodatage": (0.72, 0.88), "Reconnaissance des voix": (0.88, 0.99)}
 
+    started = {}
+
     def progress(stage: str, fraction: float) -> None:
         low, high = weights[stage]
-        store.update_status(iid, stage=stage, progress=round(low + (high - low) * min(max(fraction, 0.0), 1.0), 3))
+        fraction = min(max(fraction, 0.0), 1.0)
+        elapsed = time.monotonic() - started.setdefault(stage, time.monotonic())
+        # time left in this step, from its own pace (steps run at very different speeds); none until the pace is known
+        left = round(elapsed / fraction * (1 - fraction)) if fraction >= 0.05 and elapsed >= 10 else None
+        store.update_status(iid, stage=stage, progress=round(low + (high - low) * fraction, 3), stage_left=left)
 
     # Keep the Mac awake for as long as this transcription runs, and no longer.
     subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
@@ -478,7 +485,7 @@ def run(folder: Path) -> None:
 
         def waiting(seconds_left: float) -> None:
             minutes = int(seconds_left // 60) + 1
-            store.update_status(iid, stage=f"En attente du serveur, occupé pour l'instant (ce Mac prend le relais dans {minutes} min au plus)")
+            store.update_status(iid, stage=f"En attente du serveur, occupé pour l'instant (ce Mac prend le relais dans {minutes} min au plus)", stage_left=None)
 
         try:
             words = transcribe_remote(audio, settings, progress, show_so_far, waiting)
@@ -527,11 +534,12 @@ def main() -> None:
         else:
             run(folder)
     except UserFacingError as error:
-        store.update_status(folder.name, status="error", error=str(error))
+        store.update_status(folder.name, status="error", error=str(error), details=None)
         sys.exit(1)
     except Exception as error:  # noqa: BLE001 - reported in the app
         traceback.print_exc()
-        store.update_status(folder.name, status="error", error=f"{type(error).__name__}: {error}")
+        store.update_status(folder.name, status="error", error="Une erreur inattendue a interrompu la transcription.",
+                            details=f"{type(error).__name__}: {error}")
         sys.exit(1)
 
 

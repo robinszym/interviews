@@ -19,7 +19,7 @@ import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import export, remote, store
 
@@ -47,7 +47,7 @@ class Worker(threading.Thread):
 
     def _process(self, iid: str) -> None:
         folder = store.folder(iid)
-        store.update_status(iid, status="processing", stage="Préparation", progress=0.0, error=None)
+        store.update_status(iid, status="processing", stage="Préparation", progress=0.0, error=None, details=None, stage_left=None)
         script = os.environ.get("INTERVIEWS_PIPELINE")  # dev hook: run an alternative pipeline script
         argv = [sys.executable, script] if script else [sys.executable, "-m", "interviews.pipeline"]
         with self._lock:
@@ -59,7 +59,7 @@ class Worker(threading.Thread):
         if not folder.exists():
             return  # deleted while processing
         if code != 0 and store.read_status(iid).get("status") != "error":
-            store.update_status(iid, status="error", error=f"Le traitement s'est arrêté de façon inattendue (code {code}).")
+            store.update_status(iid, status="error", error="Le traitement s'est arrêté de façon inattendue.", details=f"code de sortie {code}")
 
     def cancel(self, iid: str) -> None:
         with self._lock:
@@ -82,7 +82,14 @@ class SentenceChange(BaseModel):
     id: int
     text: Optional[str] = None
     speaker: Optional[str] = None
-    favorite: Optional[bool] = None
+
+
+class Favorite(BaseModel):
+    id: str = Field(max_length=40)
+    start: int
+    end: int
+    offset: int = Field(ge=0)
+    text: str = Field(min_length=1, max_length=20000)
 
 
 class InterviewChange(BaseModel):
@@ -91,6 +98,7 @@ class InterviewChange(BaseModel):
     speakers: Optional[list[SpeakerChange]] = None
     sentences: Optional[list[SentenceChange]] = None
     delete_sentences: Optional[list[int]] = None
+    favorites: Optional[list[Favorite]] = None  # the whole list, as the page now has it
 
 
 class TranscriptionSettings(BaseModel):
@@ -211,7 +219,7 @@ def change_interview(iid: str, change: InterviewChange) -> dict:
             store.update_meta(iid, title=change.title.strip() or "Sans titre")
         if change.folder is not None:
             store.update_meta(iid, folder=" ".join(change.folder.split()))
-        if change.speakers or change.sentences or change.delete_sentences:
+        if change.speakers or change.sentences or change.delete_sentences or change.favorites is not None:
             transcript = store.read_transcript(iid)
             if transcript is None:
                 raise HTTPException(409, "La transcription n'est pas terminée.")
@@ -234,10 +242,10 @@ def change_interview(iid: str, change: InterviewChange) -> dict:
                     sentence["text"] = " ".join(sc.text.split())
                 if sc.speaker is not None and sc.speaker in speakers:
                     sentence["speaker"] = sc.speaker
-                if sc.favorite:
-                    sentence["favorite"] = True
-                elif sc.favorite is False:
-                    sentence.pop("favorite", None)
+            if change.favorites is not None:
+                for sentence in transcript["sentences"]:
+                    sentence.pop("favorite", None)  # now part of the list
+                transcript["favorites"] = [f.model_dump() for f in change.favorites]
             if change.delete_sentences:
                 gone = set(change.delete_sentences)
                 removed = [s for s in transcript["sentences"] if s["id"] in gone]

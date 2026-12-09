@@ -112,7 +112,15 @@ def load(iid: str) -> Optional[dict]:
     except ValueError:
         return None
     transcript = read_transcript(iid) or {}
-    return {**summary(iid), "speakers": transcript.get("speakers"), "sentences": transcript.get("sentences")}
+    return {**summary(iid), "speakers": transcript.get("speakers"), "sentences": transcript.get("sentences"),
+            "favorites": favorites(transcript)}
+
+
+def favorites(transcript: dict) -> list:
+    """Favorite excerpts: from a character offset in sentence `start` to the end of `text`, which may reach sentence `end`."""
+    legacy = [{"id": f"s{s['id']}", "start": s["id"], "end": s["id"], "offset": 0, "text": s["text"]}
+              for s in transcript.get("sentences") or [] if s.get("favorite")]  # versions ≤ 6 marked whole sentences
+    return transcript.get("favorites", []) + legacy
 
 
 def next_queued() -> Optional[str]:

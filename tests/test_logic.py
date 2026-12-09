@@ -58,10 +58,17 @@ assert r.status_code == 200 and r.json()["folder"] == "Fromage d'alpage"
 assert client.get("/api/interviews").json()[0]["folder"] == "Fromage d'alpage"
 r = client.patch(f"/api/interviews/{iid}", json={"delete_sentences": [1, 2]})
 assert [s["id"] for s in r.json()["sentences"]] == [0, 3], "only the chosen block is removed"
-r = client.patch(f"/api/interviews/{iid}", json={"sentences": [{"id": 3, "favorite": True}]})
-assert [s.get("favorite") for s in r.json()["sentences"]] == [None, True], "sentence 3 is a favorite"
-r = client.patch(f"/api/interviews/{iid}", json={"sentences": [{"id": 3, "favorite": False}]})
-assert "favorite" not in r.json()["sentences"][1], "un-favoriting removes the flag"
+# favorites from older versions (a flag on the sentence) show up as whole-sentence excerpts
+t = store.read_transcript(iid); t["sentences"][1]["favorite"] = True; store.write_transcript(iid, t)
+r = client.get(f"/api/interviews/{iid}")
+assert r.json()["favorites"] == [{"id": "s3", "start": 3, "end": 3, "offset": 0, "text": r.json()["sentences"][1]["text"]}]
+excerpt = {"id": "f1", "start": 3, "end": 3, "offset": 4, "text": "mots"}
+r = client.patch(f"/api/interviews/{iid}", json={"favorites": [excerpt]})
+assert r.json()["favorites"] == [excerpt], "the page's list replaces the old one"
+assert "favorite" not in r.json()["sentences"][1], "the old flag is folded into the list"
+assert client.patch(f"/api/interviews/{iid}", json={"favorites": [{**excerpt, "text": ""}]}).status_code == 422
+r = client.patch(f"/api/interviews/{iid}", json={"favorites": []})
+assert r.json()["favorites"] == []
 r = client.post(f"/api/interviews/{iid}/restore")
 assert [s["id"] for s in r.json()["sentences"]] == [0, 1, 2, 3], "undo puts the block back in place"
 assert client.post(f"/api/interviews/{iid}/restore").status_code == 409, "nothing left to undo"
