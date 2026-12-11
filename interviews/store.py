@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import BinaryIO, Optional
 
 LIBRARY = Path(os.environ.get("INTERVIEWS_LIBRARY") or Path.home() / ".qwen-transcribe" / "library")
+PREFERENCES = Path(os.environ.get("INTERVIEWS_APP_HOME") or Path.home() / ".qwen-transcribe") / "preferences.json"
 _ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{4}$")
 
 
@@ -34,6 +35,16 @@ def read_json(path: Path) -> Optional[dict]:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+
+
+def interviewer_name() -> str:
+    """The journalist's name, as last typed for the person asking the questions; given to every new interview."""
+    return (read_json(PREFERENCES) or {}).get("interviewer") or "Journaliste"
+
+
+def remember_interviewer(name: str) -> None:
+    PREFERENCES.parent.mkdir(parents=True, exist_ok=True)
+    write_json(PREFERENCES, {**(read_json(PREFERENCES) or {}), "interviewer": name})
 
 
 def write_json(path: Path, data: dict) -> None:

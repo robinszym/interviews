@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div class="app">
+<div id="app" class="app">
   <aside class="sidebar">
     <div class="brand">Interviews</div>
     <button id="import-button" class="primary import-button" type="button">Importer un enregistrement</button>
@@ -28,7 +28,66 @@
   </aside>
 
   <main>
-    <div id="offline" class="offline" hidden>Interviews est arrêté. Rouvrez l'application Interviews, puis rechargez cette page.</div>
+    <header id="doc-head" class="doc-head" hidden>
+      <button id="sidebar-toggle" class="panel-toggle quiet" type="button" aria-label="Masquer la liste des interviews" title="Masquer la liste des interviews (⌃⌘S)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="6" y1="2.5" x2="6" y2="13.5"/></svg>
+      </button>
+      <input id="title" class="title" type="text" aria-label="Titre de l'interview" spellcheck="false">
+      <span id="meta" class="meta"></span>
+      <span id="save-state" class="save-state" aria-live="polite"></span>
+      <button id="edit-toggle" type="button">Corriger le texte</button>
+      <div id="export" class="export">
+        <button id="export-button" type="button" aria-haspopup="true">Exporter</button>
+        <div id="export-menu" class="menu menu-right" hidden>
+          <a id="export-docx" href="#">Word (.docx)</a>
+          <a id="export-txt" href="#">Texte (.txt)</a>
+        </div>
+      </div>
+      <div class="export">
+        <button id="more-button" class="quiet more" type="button" aria-haspopup="true" aria-label="Plus d'actions" title="Dossier, suppression">⋯</button>
+        <div id="more-menu" class="menu menu-right more-menu" hidden>
+          <label class="folder-field">Dossier
+            <input id="folder" list="folder-list" type="text" placeholder="Aucun — tapez un nom" autocomplete="off">
+          </label>
+          <datalist id="folder-list"></datalist>
+          <button id="delete-button" class="danger quiet" type="button">Supprimer l'interview…</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="player" class="deck" hidden>
+      <audio id="audio" preload="metadata"></audio>
+      <div class="transport">
+        <button id="back" class="quiet" type="button" title="Reculer de 5 secondes (←)">−5</button>
+        <button id="play" class="play" type="button" title="Lecture / pause (espace)" aria-label="Lecture / pause">
+          <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z"/></svg>
+          <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
+        </button>
+        <button id="forward" class="quiet" type="button" title="Avancer de 5 secondes (→)">+5</button>
+        <span class="clock"><span id="time" class="time">00:00</span> <span class="of">/ <span id="duration">00:00</span></span></span>
+        <select id="rate" aria-label="Vitesse de lecture">
+          <option value="0.75">0,75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1,25×</option>
+          <option value="1.5">1,5×</option>
+          <option value="2">2×</option>
+          <option value="3">3×</option>
+          <option value="4">4×</option>
+        </select>
+      </div>
+      <!-- one track per speaker; the invisible slider on top does the seeking (mouse, drag, keyboard) -->
+      <div class="lanes">
+        <div id="lane-labels" class="lane-labels" aria-hidden="true"></div>
+        <div class="tracks">
+          <div id="lane-tracks" aria-hidden="true"></div>
+          <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position dans l'enregistrement">
+          <div id="playhead" class="playhead" aria-hidden="true"></div>
+          <div id="markers" class="markers"></div>
+        </div>
+      </div>
+      <button id="fav-toggle" class="fav-toggle" type="button" title="Afficher les favoris" aria-label="Afficher les favoris">☆</button>
+    </div>
+
     <div class="main-row">
     <div id="scroll" class="scroll">
       <section id="empty" class="empty" hidden>
@@ -39,33 +98,13 @@
       </section>
 
       <section id="doc" class="doc" hidden>
-        <input id="title" class="title" type="text" aria-label="Titre de l'interview" spellcheck="false">
-        <div class="meta-row">
-          <div id="meta" class="meta"></div>
-        </div>
-        <div id="toolbar" class="toolbar">
-          <span id="sticky-title" class="sticky-title" aria-hidden="true"></span>
-          <button id="edit-toggle" type="button">Corriger le texte</button>
-          <div id="export" class="export">
-            <button id="export-button" type="button" aria-haspopup="true">Exporter</button>
-            <div id="export-menu" class="menu" hidden>
-              <a id="export-docx" href="#">Word (.docx)</a>
-              <a id="export-txt" href="#">Texte (.txt)</a>
-            </div>
-          </div>
-          <label class="folder-field">Dossier
-            <input id="folder" list="folder-list" type="text" placeholder="Aucun — tapez un nom" autocomplete="off">
-          </label>
-          <datalist id="folder-list"></datalist>
-          <span id="save-state" class="save-state" aria-live="polite"></span>
-          <button id="delete-button" class="danger quiet" type="button">Supprimer l'interview</button>
-        </div>
         <div id="speakers" class="speakers"></div>
         <div id="processing" class="processing" hidden></div>
-        <p id="edit-hint" class="edit-hint" hidden>Cliquez dans une phrase pour la corriger ; les boutons au-dessus indiquent qui la prononce. « Supprimer » retire un passage (⌘Z pour le rétablir). Si les voix sont mal séparées, choisissez le bon nombre d'intervenants puis relancez la reconnaissance.</p>
+        <p id="edit-hint" class="edit-hint" hidden>Cliquez dans une phrase pour la corriger ; les boutons au-dessus indiquent qui la prononce. « Supprimer » retire un passage (⌘Z pour le rétablir). Si les voix sont mal séparées, choisissez le bon nombre d'intervenants puis relancez la reconnaissance. Pour laisser toute la place au texte, les panneaux sont masqués pendant les corrections : le bouton tout en haut à gauche et ★ à droite de la ligne de temps les rouvrent.</p>
         <article id="transcript" class="transcript"></article>
         <div id="assign" class="assign" hidden></div>
         <div id="fav-pop" class="assign" hidden></div>
+        <div id="speaker-pop" class="assign speaker-pop" hidden role="dialog" aria-label="Intervenant"></div>
       </section>
     </div>
     <aside id="favorites" class="favorites" aria-label="Favoris" hidden>
@@ -78,31 +117,6 @@
     </aside>
     </div>
 
-    <footer id="player" class="player" hidden>
-      <audio id="audio" preload="metadata"></audio>
-      <button id="back" type="button" title="Reculer de 5 secondes (←)">−5 s</button>
-      <button id="play" class="play" type="button" title="Lecture / pause (espace)" aria-label="Lecture / pause">
-        <svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9.5-5.5z"/></svg>
-        <svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
-      </button>
-      <button id="forward" type="button" title="Avancer de 5 secondes (→)">+5 s</button>
-      <span id="time" class="time">00:00</span>
-      <div class="seek-wrap">
-        <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Position dans l'enregistrement">
-        <div id="markers" class="markers"></div>
-      </div>
-      <span id="duration" class="time">00:00</span>
-      <select id="rate" aria-label="Vitesse de lecture">
-        <option value="0.75">0,75×</option>
-        <option value="1" selected>1×</option>
-        <option value="1.25">1,25×</option>
-        <option value="1.5">1,5×</option>
-        <option value="2">2×</option>
-        <option value="3">3×</option>
-        <option value="4">4×</option>
-      </select>
-      <button id="fav-toggle" class="fav-toggle" type="button" title="Afficher les favoris" aria-label="Afficher les favoris">☆</button>
-    </footer>
   </main>
 </div>
 <dialog id="settings" class="settings" aria-labelledby="settings-title">
@@ -124,6 +138,14 @@
   </form>
 </dialog>
 <div id="drop" class="drop" hidden><div>Déposez l'enregistrement pour le transcrire</div></div>
+<section id="offline" class="closed" hidden role="alertdialog" aria-modal="true" aria-labelledby="closed-title">
+  <div class="closed-card">
+    <p class="kicker">Interviews</p>
+    <h1 id="closed-title">L'application est fermée</h1>
+    <p>Vos interviews sont gardées sur ce Mac, rien n'est perdu.</p>
+    <p>Pour continuer, ouvrez <strong>Interviews</strong> depuis le Dock ou le dossier Applications. Cette page se rouvrira d'elle-même ; vous pouvez aussi la fermer.</p>
+  </div>
+</section>
 <script src="/static/app.js"></script>
 </body>
 </html>

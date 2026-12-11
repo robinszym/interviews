@@ -233,6 +233,8 @@ def change_interview(iid: str, change: InterviewChange) -> dict:
                     speaker["name"] = sc.name.strip()
                 if sc.questions is not None:
                     speaker["questions"] = sc.questions
+                if sc.name and sc.name.strip() and speaker["questions"]:
+                    store.remember_interviewer(speaker["name"])
             sentences = {s["id"]: s for s in transcript["sentences"]}
             for sc in change.sentences or []:
                 sentence = sentences.get(sc.id)

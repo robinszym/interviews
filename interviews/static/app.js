@@ -6,7 +6,8 @@ const els = {
   empty: $("empty"), doc: $("doc"), title: $("title"), meta: $("meta"), folder: $("folder"), folderList: $("folder-list"),
   editToggle: $("edit-toggle"), exportBox: $("export"), exportButton: $("export-button"), exportMenu: $("export-menu"),
   exportDocx: $("export-docx"), exportTxt: $("export-txt"), saveState: $("save-state"), deleteButton: $("delete-button"),
-  toolbar: $("toolbar"), stickyTitle: $("sticky-title"),
+  docHead: $("doc-head"), moreButton: $("more-button"), moreMenu: $("more-menu"), app: $("app"), sidebarToggle: $("sidebar-toggle"),
+  laneLabels: $("lane-labels"), laneTracks: $("lane-tracks"), playhead: $("playhead"), speakerPop: $("speaker-pop"),
   speakers: $("speakers"), processing: $("processing"), editHint: $("edit-hint"), transcript: $("transcript"), assign: $("assign"),
   quitButton: $("quit-button"), settingsButton: $("settings-button"), settings: $("settings"),
   settingsStatus: $("settings-status"), settingsUrl: $("settings-url"), settingsKey: $("settings-key"), settingsMessage: $("settings-message"),
@@ -29,6 +30,8 @@ const state = {
   view: "folders",                // "folders" or "all"
   openFolders: new Set([""]),     // folders are folded by default; "Sans dossier" stays open so new imports show up
   favPanelOpen: innerWidth >= 1100, // open by default when there is room beside the text
+  sidebarOpen: true,
+  beforeEdit: null,      // which panels were open before correction mode hid them
   server: { configured: false, url: null },  // remote transcription service (the key stays on the Mac)
 };
 const DRAG_TYPE = "text/x-interview";
@@ -39,10 +42,14 @@ const LANGUAGES = { French: "Français", English: "Anglais", German: "Allemand",
 // ---------- Helpers ----------
 
 async function api(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: options.body ? { "Content-Type": "application/json" } : undefined,
-  });
+  let response;
+  try {
+    response = await fetch(path, { ...options, headers: options.body ? { "Content-Type": "application/json" } : undefined });
+  } catch {
+    // the engine on this Mac no longer answers (quit, restarted, Mac asleep): say so instead of the browser's raw error
+    if (path !== "/api/shutdown") showClosed();
+    throw new Error("Interviews ne répond plus. Rouvrez l'application Interviews.");
+  }
   if (!response.ok) {
     let message = response.statusText;
     try { message = (await response.json()).detail || message; } catch { /* not JSON */ }
@@ -220,14 +227,20 @@ els.viewFolders.addEventListener("click", () => setView("folders"));
 els.viewAll.addEventListener("click", () => setView("all"));
 
 let pollTimer = null;
+// Full page while the engine is stopped; when it answers again, reload so the page matches the version now running.
+function showClosed() {
+  if (!els.offline.hidden) return;
+  els.offline.hidden = false;
+  els.audio.pause();
+  const knock = () => fetch("/api/health").then((r) => r.ok ? location.reload() : Promise.reject()).catch(() => setTimeout(knock, 3000));
+  setTimeout(knock, 3000);
+}
 async function refresh() {
   clearTimeout(pollTimer);
   try {
     state.interviews = await api("/api/interviews");
-    els.offline.hidden = true;
   } catch {
-    els.offline.hidden = false;
-    pollTimer = setTimeout(refresh, 3000);
+    if (els.offline.hidden) pollTimer = setTimeout(refresh, 3000);  // a server error, not a stop: try again
     return;
   }
   renderHistory();
@@ -266,6 +279,7 @@ async function openInterview(id) {
   if (location.hash.slice(1) !== id) history.replaceState(null, "", `#${id}`);
   if (switching) {
     state.editing = false;
+    restorePanelsAfterEditing();
     state.currentIndex = -1;
     undoStack.length = 0;
     els.scroll.scrollTop = 0;
@@ -279,20 +293,22 @@ async function openInterview(id) {
 
 function showCurrent() {
   const current = state.current;
+  applySidebar();
   els.empty.hidden = Boolean(current);
   els.doc.hidden = !current;
+  els.docHead.hidden = !current;
   if (!current) {
     setupPlayer(false);
     return;
   }
   const ready = isReady(current);
   if (document.activeElement !== els.title) els.title.value = current.title;
-  els.stickyTitle.textContent = current.title;
-  updateToolbar();
   if (document.activeElement !== els.folder) els.folder.value = current.folder || "";
+  const named = ready ? current.speakers.filter((speaker) => current.sentences.some((sentence) => sentence.speaker === speaker.id)) : [];
   els.meta.textContent = [
     dateLabel(current.created_at),
     durationLabel(current.duration),
+    named.map((speaker) => speaker.name).join(", ") || null,
     LANGUAGES[current.language] || current.language,
     current.engine === "server" ? "Transcrite sur le serveur"
       : current.engine === "local" ? `Transcrite sur ce Mac${current.engine_note ? ` (${current.engine_note})` : ""}` : null,
@@ -311,7 +327,7 @@ function showCurrent() {
   renderSpeakers(ready);
   renderTranscript(ready || partial, partial);
   setupPlayer(ready || partial);
-  renderMarkers();
+  renderTimeline();
   renderFavoritePanel();
 }
 
@@ -342,19 +358,80 @@ function setFavoritePanel(open) {
   try { localStorage.setItem("favPanel", open ? "1" : "0"); } catch { /* storage unavailable */ }
   renderFavoritePanel();
 }
+
+// The interview list can be hidden to give the text more room (never with no interview open: it holds import and settings).
+function setSidebar(open) {
+  state.sidebarOpen = open;
+  try { localStorage.setItem("sidebar", open ? "1" : "0"); } catch { /* storage unavailable */ }
+  applySidebar();
+}
+function applySidebar() {
+  els.app.classList.toggle("sidebar-hidden", !state.sidebarOpen && Boolean(state.current));
+  const label = state.sidebarOpen ? "Masquer la liste des interviews" : "Afficher la liste des interviews";
+  els.sidebarToggle.setAttribute("aria-label", label);
+  els.sidebarToggle.title = `${label} (⌃⌘S)`;
+}
+els.sidebarToggle.addEventListener("click", () => setSidebar(!state.sidebarOpen));
+
+// Correction mode hides both panels without changing the saved preference; leaving it brings back those it hid.
+function hidePanelsForEditing() {
+  state.beforeEdit = { sidebar: state.sidebarOpen, favorites: state.favPanelOpen };
+  state.sidebarOpen = state.favPanelOpen = false;
+}
+function restorePanelsAfterEditing() {
+  if (!state.beforeEdit) return;
+  state.sidebarOpen ||= state.beforeEdit.sidebar;
+  state.favPanelOpen ||= state.beforeEdit.favorites;
+  state.beforeEdit = null;
+}
 els.favToggle.addEventListener("click", () => setFavoritePanel(!state.favPanelOpen));
 els.favClose.addEventListener("click", () => setFavoritePanel(false));
 
-function renderMarkers() {
+const GUEST_COLORS = ["var(--guest)", "var(--guest2)", "var(--guest3)"];
+function speakerColor(speaker) {
+  if (speaker?.questions) return "var(--accent)";
+  const guests = state.current.speakers.filter((s) => !s.questions);
+  return GUEST_COLORS[guests.indexOf(speaker)] || "var(--muted)";
+}
+const timelineDuration = () => (Number.isFinite(els.audio.duration) && els.audio.duration > 0 ? els.audio.duration : state.current?.duration);
+
+// One track per person who speaks, showing where each of their blocks sits; the favorites have their own track below.
+function renderTimeline() {
   els.markers.replaceChildren();
+  els.laneLabels.replaceChildren();
+  els.laneTracks.replaceChildren();
   const current = state.current;
-  if (!isReady(current)) return;
-  const duration = Number.isFinite(els.audio.duration) && els.audio.duration > 0 ? els.audio.duration : current.duration;
-  if (!duration) return;
+  const duration = timelineDuration();
+  if (!current || !duration || !(isReady(current) || isPartial(current))) return;
+  const ready = isReady(current);
+  const lanes = ready ? current.speakers.filter((speaker) => current.sentences.some((sentence) => sentence.speaker === speaker.id)) : [];
+  if (!ready) lanes.push({ id: null, name: "Texte", questions: false });  // voices not known yet: one track
+  const pct = (t) => `${Math.min(100, (t / duration) * 100)}%`;
+  for (const speaker of lanes) {
+    const label = el("span", "lane-label", speaker.name);
+    label.style.color = speaker.id ? speakerColor(speaker) : "var(--muted)";
+    els.laneLabels.append(label);
+    const track = el("div", "track");
+    let block = null;
+    current.sentences.forEach((sentence, index) => {
+      if (speaker.id !== null && sentence.speaker !== speaker.id) { block = null; return; }
+      if (!block) {
+        block = { start: sentence.start, node: el("div", "segment") };
+        block.node.style.background = speaker.id ? speakerColor(speaker) : "var(--strong)";
+        track.append(block.node);
+      }
+      block.node.style.left = pct(block.start);
+      block.node.style.width = `max(2px, calc(${pct(sentence.end)} - ${pct(block.start)}))`;
+    });
+    els.laneTracks.append(track);
+  }
+  if (!ready) return;
+  els.laneLabels.append(el("span", "lane-label lane-fav", "★ Favoris"));
+  els.laneTracks.append(el("div", "track"));
   for (const { favorite, index, time } of resolvedFavorites()) {
     const marker = el("button", "marker", "★");
     marker.type = "button";
-    marker.style.left = `${Math.min(100, (time / duration) * 100)}%`;
+    marker.style.left = pct(time);
     marker.title = `${timecode(time)} — ${favorite.text}`;
     marker.setAttribute("aria-label", `Favori à ${timecode(time)}`);
     marker.addEventListener("click", () => jumpTo(index, time));
@@ -406,7 +483,7 @@ function saveFavorites(favorites, { undoable = true } = {}) {
   hideFav();
   window.getSelection()?.removeAllRanges();
   renderTranscript(true);
-  renderMarkers();
+  renderTimeline();
   renderFavoritePanel();
   const request = save({ favorites });
   if (undoable && favorites.length < before.length) request.then(() => tellUndo("Favori retiré — ⌘Z pour l'annuler"));
@@ -518,11 +595,11 @@ function renderProcessing(partial = false) {
 
 function renderSpeakers(ready) {
   els.speakers.replaceChildren();
-  els.speakers.hidden = !ready;
-  if (!ready) return;
+  els.speakers.hidden = !ready || !state.editing;
+  if (!ready || !state.editing) return;
   const used = new Set(state.current.sentences.map((sentence) => sentence.speaker));
   const heading = el("div", "speakers-head");
-  heading.append(el("span", "kicker", "Intervenants"), el("span", "speakers-hint", "cliquez sur un nom pour le changer"));
+  heading.append(el("span", "kicker", "Intervenants"), el("span", "speakers-hint", "ou cliquez sur un nom dans la marge"));
   els.speakers.append(heading);
   for (const speaker of state.current.speakers) {
     if (!used.has(speaker.id) && !state.editing) continue;
@@ -535,7 +612,11 @@ function renderSpeakers(ready) {
     name.dataset.speaker = speaker.id;
     name.setAttribute("aria-label", speaker.questions ? "Nom de la personne qui pose les questions" : "Nom de la personne interviewée");
     name.addEventListener("input", () => { name.size = Math.max(6, name.value.length); });
-    name.addEventListener("change", () => save({ speakers: [{ id: speaker.id, name: name.value }] }, { rerender: true }));
+    name.addEventListener("change", () => {
+      const request = save({ speakers: [{ id: speaker.id, name: name.value }] }, { rerender: true });
+      // the server keeps the journalist's name for the next interviews: say so, once it is saved
+      if (speaker.questions && name.value.trim()) request.then(() => tellUndo("Nom retenu pour vos prochaines interviews"));
+    });
     name.addEventListener("keydown", (event) => { if (event.key === "Enter") name.blur(); });
 
     const label = el("label");
@@ -615,6 +696,7 @@ async function restoreBlock() {
 
 function renderTranscript(visible, partial = false) {
   hideAssign();
+  hideSpeakerPop();
   hideFav();
   els.transcript.replaceChildren();
   if (!visible) return;
@@ -639,18 +721,23 @@ function renderTranscript(visible, partial = false) {
     if (sentence.speaker !== lastSpeaker || !text || pause) {
       const speaker = speakers.get(sentence.speaker) || { name: "?", questions: false };
       const para = el("div", speaker.questions ? "para question" : "para");
+      const margin = el("div", "margin");
+      if (!partial) {
+        const who = el("button", "who", speaker.name);
+        who.type = "button";
+        who.dataset.speaker = sentence.speaker;
+        who.dataset.index = index;
+        who.setAttribute("aria-haspopup", "dialog");
+        who.style.color = speakerColor(speakers.get(sentence.speaker));
+        margin.append(who);
+      }
       const stamp = el("button", "tc", timecode(sentence.start));
       stamp.type = "button";
       stamp.dataset.index = index;
+      margin.append(stamp);
       const body = el("div", "body");
       text = el("p", "text");
       body.append(text);
-      if (!partial && (!speaker.questions || state.editing)) {
-        const who = el("button", "who", `— ${speaker.name}`);
-        who.type = "button";
-        who.dataset.speaker = sentence.speaker;
-        body.append(who);
-      }
       if (state.editing) {
         const ids = (blockIds = []);
         const remove = el("button", "remove-block", "Supprimer");
@@ -658,7 +745,7 @@ function renderTranscript(visible, partial = false) {
         remove.addEventListener("click", () => removeBlock(ids));
         body.append(remove);
       }
-      para.append(stamp, body);
+      para.append(margin, body);
       els.transcript.append(para);
       lastSpeaker = sentence.speaker;
     }
@@ -764,6 +851,78 @@ function hideFav() {
   favIndex = -1;
 }
 
+// From the name in the margin: rename that person everywhere, say whether they ask the questions,
+// or say that this block is in fact someone else's.
+let speakerPopIndex = -1;
+function showSpeakerPop(who) {
+  hideFav();
+  const index = Number(who.dataset.index);
+  const current = state.current;
+  const speaker = current.speakers.find((s) => s.id === who.dataset.speaker);
+  if (!speaker) return;
+  speakerPopIndex = index;
+  const block = [];
+  for (let i = index; i < current.sentences.length && current.sentences[i].speaker === speaker.id; i++) block.push(current.sentences[i]);
+
+  const name = el("input");
+  name.type = "text";
+  name.value = speaker.name;
+  name.spellcheck = false;
+  const rename = () => {
+    const value = name.value.trim();
+    if (!value || value === speaker.name) return;
+    hideSpeakerPop();
+    const request = save({ speakers: [{ id: speaker.id, name: value }] }, { rerender: true });
+    if (speaker.questions) request.then(() => tellUndo("Nom retenu pour vos prochaines interviews"));
+  };
+  name.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); rename(); }
+    if (event.key === "Escape") { event.preventDefault(); hideSpeakerPop(); who.focus(); }
+  });
+  name.addEventListener("change", rename);
+  const nameRow = el("label", "pop-row");
+  nameRow.append(el("span", "pop-label", "Nom"), name);
+
+  const asks = el("label", "pop-check");
+  const box = el("input");
+  box.type = "checkbox";
+  box.checked = speaker.questions;
+  box.addEventListener("change", () => { hideSpeakerPop(); save({ speakers: [{ id: speaker.id, questions: box.checked }] }, { rerender: true }); });
+  asks.append(box, " Pose les questions (texte en gras)");
+
+  const parts = [nameRow, asks];
+  const others = current.speakers.filter((s) => s.id !== speaker.id);
+  if (others.length) {
+    const said = el("div", "pop-said");
+    said.append(el("span", "pop-label", block.length > 1 ? "Ce passage est en fait dit par" : "Cette phrase est en fait dite par"));
+    const row = el("div", "pop-buttons");
+    for (const other of others) {
+      const button = el("button", null, other.name);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        hideSpeakerPop();
+        save({ sentences: block.map((sentence) => ({ id: sentence.id, speaker: other.id })) }, { rerender: true });
+      });
+      row.append(button);
+    }
+    said.append(row);
+    parts.push(said);
+  }
+  els.speakerPop.replaceChildren(...parts);
+  els.speakerPop.hidden = false;
+  const docBox = els.doc.getBoundingClientRect();
+  const whoBox = who.getBoundingClientRect();
+  els.speakerPop.style.left = `${Math.max(0, whoBox.left - docBox.left)}px`;
+  els.speakerPop.style.top = `${whoBox.bottom - docBox.top + 4}px`;
+  name.focus();
+  name.select();
+}
+
+function hideSpeakerPop() {
+  els.speakerPop.hidden = true;
+  speakerPopIndex = -1;
+}
+
 function hideAssign() {
   els.assign.hidden = true;
   assignIndex = -1;
@@ -781,11 +940,7 @@ async function assignSpeaker(index, speakerId) {
 
 els.transcript.addEventListener("click", (event) => {
   const who = event.target.closest(".who");
-  if (who) {  // the name under a block leads to the field where it is changed
-    const field = els.speakers.querySelector(`input[data-speaker="${CSS.escape(who.dataset.speaker)}"]`);
-    field?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
-    return field?.focus({ preventScroll: true }), field?.select();
-  }
+  if (who) return speakerPopIndex === Number(who.dataset.index) ? hideSpeakerPop() : showSpeakerPop(who);
   const stamp = event.target.closest(".tc");
   if (stamp) return playFrom(Number(stamp.dataset.index));
   if (state.editing) return;
@@ -848,29 +1003,31 @@ els.transcript.addEventListener("keydown", (event) => {
 els.editToggle.addEventListener("click", () => {
   if (document.activeElement?.closest?.(".s")) document.activeElement.blur();
   // correction mode adds lines under each block: keep the sentence being read at the same height on screen
-  const top = els.toolbar.getBoundingClientRect().bottom;
+  const top = els.scroll.getBoundingClientRect().top;
   const anchor = [...els.transcript.querySelectorAll(".s")].find((span) => span.getBoundingClientRect().bottom > top);
   const before = anchor?.getBoundingClientRect().top;
   state.editing = !state.editing;
+  if (state.editing) hidePanelsForEditing();
+  else restorePanelsAfterEditing();
   showCurrent();
   const again = anchor && els.transcript.querySelector(`.s[data-index="${anchor.dataset.index}"]`);
   if (again) els.scroll.scrollTop += again.getBoundingClientRect().top - before;
 });
 
 els.title.addEventListener("change", () => save({ title: els.title.value }));
-els.title.addEventListener("input", () => { els.stickyTitle.textContent = els.title.value; });
-
-// Compact toolbar once the title has scrolled out of view.
-function updateToolbar() {
-  els.toolbar.classList.toggle("stuck", els.title.getBoundingClientRect().bottom < els.scroll.getBoundingClientRect().top);
-}
-els.scroll.addEventListener("scroll", updateToolbar, { passive: true });
+els.moreButton.addEventListener("click", (event) => {
+  event.stopPropagation();
+  els.exportMenu.hidden = true;
+  els.moreMenu.hidden = !els.moreMenu.hidden;
+});
+els.moreMenu.addEventListener("click", (event) => event.stopPropagation());  // typing a folder name keeps it open
 els.folder.addEventListener("change", () => save({ folder: els.folder.value }));
 els.folder.addEventListener("keydown", (event) => { if (event.key === "Enter") els.folder.blur(); });
 els.title.addEventListener("keydown", (event) => { if (event.key === "Enter") els.title.blur(); });
 
 els.exportButton.addEventListener("click", (event) => {
   event.stopPropagation();
+  els.moreMenu.hidden = true;
   els.exportMenu.hidden = !els.exportMenu.hidden;
 });
 for (const [link, format] of [[els.exportDocx, "docx"], [els.exportTxt, "txt"]]) {
@@ -883,6 +1040,8 @@ for (const [link, format] of [[els.exportDocx, "docx"], [els.exportTxt, "txt"]])
 }
 document.addEventListener("click", (event) => {
   els.exportMenu.hidden = true;
+  els.moreMenu.hidden = true;
+  if (!event.target.closest?.("#speaker-pop, .who")) hideSpeakerPop();
   if (!event.target.closest?.("#transcript, #fav-pop")) hideFav();  // the transcript handles its own clicks
 });
 
@@ -905,8 +1064,7 @@ els.quitButton.addEventListener("click", async () => {
     // the server may close the connection before answering; that's the point
   }
   clearTimeout(pollTimer);
-  els.offline.textContent = "Interviews est arrêté. Vous pouvez fermer cet onglet.";
-  els.offline.hidden = false;
+  showClosed();
 });
 
 // ---------- Remote transcription settings ----------
@@ -1010,6 +1168,8 @@ function updateClock() {
   if (!state.seeking && Number.isFinite(duration) && duration > 0) {
     els.seek.value = Math.round((currentTime / duration) * 1000);
   }
+  const total = timelineDuration();
+  if (total) els.playhead.style.left = `${Math.min(100, (currentTime / total) * 100)}%`;
 }
 
 function sentenceAt(time) {
@@ -1058,7 +1218,7 @@ function startLoop() {
 
 els.audio.addEventListener("play", () => { els.play.classList.add("playing"); startLoop(); });
 els.audio.addEventListener("pause", () => els.play.classList.remove("playing"));
-els.audio.addEventListener("loadedmetadata", () => { updateClock(); renderMarkers(); });
+els.audio.addEventListener("loadedmetadata", () => { updateClock(); renderTimeline(); });
 els.audio.addEventListener("seeked", tick);
 els.audio.addEventListener("timeupdate", tick); // also covers tabs where animation frames are throttled
 els.play.addEventListener("click", togglePlay);
@@ -1081,6 +1241,11 @@ for (const type of ["wheel", "touchmove"]) {
 document.addEventListener("keydown", (event) => {
   const target = event.target;
   if (event.defaultPrevented) return;
+  if (event.metaKey && event.ctrlKey && event.key.toLowerCase() === "s") {  // ⌃⌘S: the Mac shortcut for a sidebar
+    event.preventDefault();
+    setSidebar(!state.sidebarOpen);
+    return;
+  }
   if (target.isContentEditable || target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
   // ⌘Z outside a text field undoes the last deleted block or favorites change (inside one, it undoes typing as usual)
   if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
@@ -1206,6 +1371,7 @@ window.addEventListener("drop", (event) => {
     if (localStorage.getItem("view") === "all") state.view = "all";
     const panel = localStorage.getItem("favPanel");
     if (panel !== null) state.favPanelOpen = panel === "1";
+    state.sidebarOpen = localStorage.getItem("sidebar") !== "0";
   } catch { /* storage unavailable */ }
   try { showServer(await api("/api/settings/transcription")); } catch { /* the app works without it */ }
   await refresh();

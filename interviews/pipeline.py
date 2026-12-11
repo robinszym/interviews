@@ -395,7 +395,7 @@ def name_speakers(sentences: list[Sentence], voices: list[int], split_single: bo
 
     guests = [v for v in order if v != journalist]
     ids = {journalist: "S0", **{voice: f"S{i + 1}" for i, voice in enumerate(guests)}}
-    speakers = [{"id": "S0", "name": "Journaliste", "questions": True}]
+    speakers = [{"id": "S0", "name": store.interviewer_name(), "questions": True}]
     for i, _ in enumerate(guests):
         speakers.append({"id": f"S{i + 1}", "name": "Invité" if len(guests) == 1 else f"Invité {i + 1}", "questions": False})
     return speakers, [ids[v] for v in voices]

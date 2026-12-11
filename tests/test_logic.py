@@ -53,6 +53,12 @@ store.write_transcript(iid, {"speakers": old_speakers, "sentences": [
     {"id": i, "start": i, "end": i + 1, "text": f"Phrase {i}.", "speaker": "S0"} for i in range(4)]})
 store.update_status(iid, status="done")
 
+assert P.name_speakers([S("Bonjour ?", 0, 1), S("Oui.", 1, 2)], [0, 1])[0][0]["name"] == "Journaliste", "default name"
+client.patch(f"/api/interviews/{iid}", json={"speakers": [{"id": "S1", "name": "Paul Rochat"}]})
+assert store.interviewer_name() == "Journaliste", "naming a guest is not remembered"
+client.patch(f"/api/interviews/{iid}", json={"speakers": [{"id": "S0", "name": " Claire Martin "}]})
+assert P.name_speakers([S("Bonjour ?", 0, 1), S("Oui.", 1, 2)], [0, 1])[0][0]["name"] == "Claire Martin", "the journalist's name is reused"
+client.patch(f"/api/interviews/{iid}", json={"speakers": [{"id": "S0", "name": "Marie"}]})
 r = client.patch(f"/api/interviews/{iid}", json={"folder": "  Fromage   d'alpage "})
 assert r.status_code == 200 and r.json()["folder"] == "Fromage d'alpage"
 assert client.get("/api/interviews").json()[0]["folder"] == "Fromage d'alpage"
